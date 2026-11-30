@@ -9,21 +9,21 @@
   },
   "dependencies": {
     "@beacon/shared": "workspace:*",
-    "@better-auth/oauth-provider": "1.7.27",
-    "@better-auth/passkey": "1.7.27",
-    "@fastify/middie": "9.3.9",
+    "@better-auth/oauth-provider": "1.7.28",
+    "@better-auth/passkey": "1.7.28",
+    "@fastify/middie": "9.4.0",
     "@fastify/multipart": "10.1.9",
-    "@fastify/static": "10.1.12",
+    "@fastify/static": "11.0.0",
     "@fastify/swagger": "9.9.5",
     "@fastify/swagger-ui": "6.1.5",
     "@tus/file-store": "2.1.2",
     "@tus/server": "2.4.7",
-    "better-auth": "1.7.27",
+    "better-auth": "1.7.28",
     "drizzle-orm": "0.45.4",
     "fastify": "5.12.8",
     "livekit-server-sdk": "2.20.1",
     "pg": "8.23.1",
-    "pg-boss": "12.39.0",
+    "pg-boss": "12.40.0",
     "sharp": "0.35.5",
     "socket.io": "4.8.4",
     "uuid": "14.0.3",
@@ -31,6 +31,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "vite": "8.3.8"
+    "vite": "8.4.0"
   }
 }
