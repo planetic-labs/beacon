@@ -1,3 +1,4 @@
+import { io } from "socket.io-client";
 import { chatPreferencesScenarios } from "./chat-preferences-scenarios";
 import { chatMediaScenarios } from "./chat-media-scenarios";
 import { communityChatScenarios } from "./community-chat-scenarios";
@@ -747,6 +748,56 @@ test("closed registration, chat invariants, access control, blocking and OIDC", 
   await chatMediaScenarios(http,call,ids,[cookie,one,two]);
   await chatPreferencesScenarios(ids,[cookie,one,two],call);
   await pushScenarios(ids,[cookie,one,two],chatId,group,call);
+  const autoChat = v7(), manualChat = v7();
+  await db.execute(sql`
+    insert into chat(id,kind,title,owner_id) values
+      (${autoChat},'group','Automatic chat',${ids[0]}),
+      (${manualChat},'group','Manual chat',${ids[0]})
+  `);
+  await db.execute(sql`
+    insert into chat_member(chat_id,user_id) values
+      (${autoChat},${ids[0]}),(${manualChat},${ids[0]}),(${manualChat},${ids[2]})
+  `);
+  const checked = async (path: string, method: string, body?: unknown) => {
+    const response = await call(path, method, body, cookie);
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  await checked("admin/groups", "POST", {name: "Student", code: "auto_student", autoChatIds: [autoChat]});
+  await checked("admin/groups", "POST", {name: "Warrior", code: "auto_warrior", autoChatIds: [autoChat]});
+  type RoleGroup = { id: string; name: string; code: string; autoChatIds: string[] };
+  const roleGroups = await checked("admin/groups", "GET") as RoleGroup[];
+  const student = roleGroups.find(role => role.code === "auto_student")!;
+  const warrior = roleGroups.find(role => role.code === "auto_warrior")!;
+  assert.deepEqual(student.autoChatIds, [autoChat]);
+  const assign = (role: RoleGroup, assigned: boolean, autoChatIds?: string[]) =>
+    checked(`admin/groups/${role.id}`, "PATCH", {
+      name: role.name, userIds: assigned ? [ids[2]] : [], autoChatIds,
+    });
+  const inChat = async (chatId: string) => (await db.execute(sql`
+    select 1 from chat_member where chat_id=${chatId} and user_id=${ids[2]}
+  `)).rowCount === 1;
+
+  await checked(`chats/${autoChat}`, "PATCH", {add: ids[2]});
+  await assign(student, true);
+  await assign(warrior, true);
+  await assign(student, false);
+  assert.equal(await inChat(autoChat), true);
+  await assign(warrior, false);
+  assert.equal(await inChat(autoChat), false);
+  await assign(student, true);
+  assert.equal(await inChat(autoChat), true);
+  await checked(`chats/${autoChat}`, "PATCH", {remove: ids[2]});
+  await assign(student, true, [autoChat, manualChat]);
+  assert.equal(await inChat(autoChat), false);
+  await assign(warrior, true);
+  assert.equal(await inChat(autoChat), true);
+  await assign(student, true, [autoChat]);
+  await assign(warrior, false);
+  await assign(student, false);
+  assert.equal(await inChat(autoChat), false);
+  assert.equal(await inChat(manualChat), true);
+
   const block = await call(
     `admin/users/${ids[2]}`,
     "PATCH",
@@ -775,4 +826,76 @@ test("closed registration, chat invariants, access control, blocking and OIDC", 
     cookie,
   );
   assert.equal(last.status, 409);
+});
+
+test("system profiles use delegated identity, with private drafts and independent revocation", async t => {
+  assert.equal(process.env.APP_ENV, "test");
+  const people = await Promise.all(["admin", "user", "user"].map(async role => {
+    const id = v7(), email = `profile-test-${id}@example.com`;
+    await db.execute(sql`insert into "user"(id,name,first_name,last_name,email,role)
+      values(${id},'Profile Operator','Profile','Operator',${email},${role})`);
+    return { id, email };
+  }));
+  const [admin, first, second] = people;
+  const adminCookie = await login(admin.email), firstCookie = await login(first.email), secondCookie = await login(second.email);
+  const created = await call("admin/system-profiles", "POST", { firstName:"System", lastName:"Profile" }, adminCookie);
+  assert.equal(created.status, 200, await created.clone().text());
+  const { id } = await created.json();
+  function delegated(path:string,cookie:string,method="GET",body?:unknown) {
+    return http(new Request(`${base}/api/v1/${path}`,{
+      method, headers:{cookie,origin:base,"content-type":"application/json","x-beacon-system-profile":id},
+      ...(body ? {body:JSON.stringify(body)} : {}),
+    }));
+  }
+  assert.equal((await delegated("me",firstCookie)).status,401);
+  for (const operator of [first, second]) {
+    const response = await call(`admin/system-profiles/${id}/operators/${operator.id}`,"POST",{},adminCookie);
+    assert.equal(response.status,200,await response.text());
+  }
+  assert.equal((await (await call("system-profiles","GET",undefined,firstCookie)).json())[0].id,id);
+  assert.equal((await (await call("me","GET",undefined,firstCookie)).json()).id,first.id);
+  const profile = await (await delegated("me",firstCookie)).json();
+  assert.equal(profile.id,id);
+  assert.equal(profile.operatorId,first.id);
+  assert.equal(profile.role,"user");
+  assert.equal((await delegated("admin/system-profiles",firstCookie)).status,403);
+  const socketUrl = process.env.TEST_SOCKET_URL;
+  const sockets = socketUrl ? [firstCookie,secondCookie,firstCookie].map((cookie,index) => io(socketUrl,{
+    autoConnect:false,reconnection:false,transports:["websocket"],extraHeaders:{cookie,origin:base},
+    auth:index < 2 ? {systemProfile:id} : {},
+  })) : [];
+  t.after(() => { for (const socket of sockets) socket.disconnect(); });
+  await Promise.all(sockets.map(socket=>new Promise<void>((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error("Realtime connection timed out")),5000);
+    socket.once("connect",()=>{clearTimeout(timer);resolve();});
+    socket.once("connect_error",error=>{clearTimeout(timer);reject(error);});
+    socket.connect();
+  })));
+
+  const saved = await delegated("chats/saved",firstCookie,"POST",{});
+  assert.equal(saved.status,200,await saved.clone().text());
+  const { id: chatId } = await saved.json();
+  const draft = await delegated(`chats/${chatId}/draft`,firstCookie,"PATCH",{ text:"Private draft", mentions:[], revision:0 });
+  assert.equal(draft.status,200,await draft.clone().text());
+  assert.equal((await (await delegated("drafts",firstCookie)).json())[0].draft.text,"Private draft");
+  assert.deepEqual(await (await delegated("drafts",secondCookie)).json(),[]);
+  const sent = await delegated(`chats/${chatId}/messages`,firstCookie,"POST",{text:"Public author",clientMessageId:v7()});
+  assert.equal(sent.status,200,await sent.clone().text());
+  const {id: messageId} = await sent.json();
+  const [audit] = (await db.execute(sql`select m.author_id,a.actor_id from message m
+    join system_profile_audit a on a.profile_id=m.author_id and a.action=${"message.send:"+messageId}
+    where m.id=${messageId}`)).rows;
+  assert.equal(audit.author_id,id);
+  assert.equal(audit.actor_id,first.id);
+  const disconnected=sockets[0]&&new Promise<string>(resolve=>sockets[0].once("disconnect",resolve));
+  assert.equal((await call(`admin/system-profiles/${id}/operators/${first.id}`,"DELETE",undefined,adminCookie)).status,200);
+  if(disconnected) {
+    const reason=await Promise.race([disconnected, new Promise(resolve=>setTimeout(resolve,3000,"timed out"))]);
+    assert.equal(reason,"io server disconnect");
+    assert.equal(sockets[1].connected,true);
+    assert.equal(sockets[2].connected,true);
+  }
+  assert.equal((await delegated("me",firstCookie)).status,401);
+  assert.equal((await delegated("me",secondCookie)).status,200);
+  assert.equal((await (await call("me","GET",undefined,firstCookie)).json()).id,first.id);
 });

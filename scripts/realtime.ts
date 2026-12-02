@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { Server } from "socket.io";
 import pg from "pg";
 import { auth } from "../apps/api/src/modules/auth/config";
-import { actor } from "../apps/api/src/lib/http";
+import { actor, systemProfileHeader } from "../apps/api/src/lib/http";
 import { db, pool } from "../apps/api/src/db";
 import { sql } from "drizzle-orm";
 import { rows } from "../apps/api/src/modules/chat/service";
@@ -33,7 +33,10 @@ io.use(async (socket, next) => {
     const headers = new Headers();
     if (socket.request.headers.cookie)
       headers.set("cookie", socket.request.headers.cookie);
+    if (typeof socket.handshake.auth.systemProfile === "string")
+      headers.set(systemProfileHeader, socket.handshake.auth.systemProfile);
     const u = await actor(headers);
+    socket.data.operatorId = u.operatorId;
     if (!u.firstName || !u.lastName) throw new Error();
     socket.data.userId = u.id;
     socket.data.headers = headers;
@@ -44,6 +47,10 @@ io.use(async (socket, next) => {
 });
 io.on("connection", (socket) => {
   socket.join(`user:${socket.data.userId}`);
+  if (socket.data.operatorId) {
+    socket.join(`operator:${socket.data.operatorId}`);
+    socket.join(`delegate:${socket.data.operatorId}:${socket.data.userId}`);
+  }
   const presenceId=v7();
   socket.emit("presence.connection",{id:presenceId});
   let presenceAt=0,presenceRunning=false,presencePending:boolean|undefined;
@@ -96,7 +103,11 @@ async function listen() {
       const e = JSON.parse(n.payload!);
       if(e.kind==="presence.changed")io.emit("presence.changed",{userId:e.profileUserId});
       else if (e.kind === "user.revoked")
-        io.in(`user:${e.userId}`).disconnectSockets(true);
+        io.in(`user:${e.userId}`).in(`operator:${e.userId}`).disconnectSockets(true);
+      else if (e.kind === "system-profile.revoked")
+        io.in(`delegate:${e.operatorId}:${e.profileId}`).disconnectSockets(true);
+      else if (e.kind === "system-profile.draft")
+        io.to(`delegate:${e.operatorId}:${e.profileId}`).emit("draft.changed", { chatId: e.chatId });
       else if (e.kind === "profile.changed")
         io.to(`user:${e.userId}`).emit("profile.changed", { userId: e.profileUserId });
       else if (e.kind === "chat.activity") io.to(`user:${e.userId}`).volatile.emit("chat.activity",e.activity);

@@ -1,3 +1,4 @@
+import { profileContentUrl } from "../lib/system-profile";
 import {useEffect,useRef,useState} from 'react';
 import {useLocation,useNavigate,useSearch} from '@tanstack/react-router';
 import {ArrowLeft,ChevronRight,Library,ListVideo,Menu,Play,Search,X,FolderOpen,Folder,Music,FileText,Image as ImageIcon,Link as LinkIcon,Grid2X2} from 'lucide-react';
@@ -12,7 +13,7 @@ export {materialTime} from './file-content';
 export function VideoCard({video,compact=false,open}:{video:Material;compact?:boolean;open:()=>void}){
  const progress=video.duration?Math.min(100,video.position/video.duration*100):0,tone=['sage','indigo','sand','lilac','blue','rose'][Array.from(video.id).reduce((n,ch)=>n+ch.charCodeAt(0),0)%6],Icon=video.kind==='audio'?Music:video.kind==='image'?ImageIcon:video.kind==='document'?FileText:Play;
  return <article className={`mv-video ${compact?'compact':''}`}><Button type="button" className={`mv-cover ${tone}`} onClick={open} aria-label={`Открыть «${video.title}»`}>
- {video.coverId?<img className="material-cover" src={`/api/materials/${video.id}/cover`} alt="" loading="lazy"/>:video.kind==='image'?<img className="material-cover" src={`/api/materials/${video.id}/content`} alt="" loading="lazy"/>:<><span className="mv-cover-shape"/><span className="mv-cover-title">{video.title}</span></>}
+ {video.coverId?<img className="material-cover" src={profileContentUrl(`/api/materials/${video.id}/cover`)} alt="" loading="lazy"/>:video.kind==='image'?<img className="material-cover" src={profileContentUrl(`/api/materials/${video.id}/content`)} alt="" loading="lazy"/>:<><span className="mv-cover-shape"/><span className="mv-cover-title">{video.title}</span></>}
  <span className="mv-cover-play"><Icon size={17}/></span><span className="mv-duration">{video.duration?materialTime(video.duration):kindLabel[video.kind]}</span>{progress>0&&<span className="mv-progress" aria-hidden="true"><span style={{width:progress+'%'}}/></span>}</Button><div className="mv-video-info"><h3>{video.title}</h3><p>{kindLabel[video.kind]} · {new Date(video.updatedAt).toLocaleDateString('ru-RU')}</p>{compact&&<span>Просмотрено {Math.round(progress)}%</span>}</div></article>;
 }
 export function Materials({back,admin=false}:{back:()=>void;admin?:boolean}){

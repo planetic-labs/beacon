@@ -63,6 +63,7 @@ export type Group = {
   name: string;
   code: string;
   members: string[];
+  autoChatIds?: string[];
 };
 
 export type Sticker = { id: string; fileId: string; label: string; emojis?: string[]; keywords?: string[] };

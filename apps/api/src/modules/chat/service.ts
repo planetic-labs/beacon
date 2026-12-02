@@ -5,7 +5,7 @@ import { db } from "../../db";
 import { HttpError } from "../../lib/http";
 import { directKey, messageTypes } from "./types";
 import { v7 } from "uuid";
-export type Actor = { id: string; role: string };
+export type Actor = { id: string; role: string; operatorId?: string };
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export async function rows<T = Record<string, any>>(
   q: ReturnType<typeof sql>,
@@ -14,6 +14,14 @@ export async function rows<T = Record<string, any>>(
   return (await tx.execute(q)).rows as T[];
 }
 export async function writable(tx: Tx, u: Actor) {
+  if (u.operatorId) {
+    const [grant] = await rows(sql`
+      select a.operator_id from system_profile_operator a join "user" o on o.id=a.operator_id
+      where a.profile_id=${u.id} and a.operator_id=${u.operatorId} and not o.banned
+      for key share of a
+    `, tx);
+    if (!grant) throw new HttpError(401, "Системный профиль недоступен");
+  }
   const [found] = await rows(
     sql`select id,role from "user" where id=${u.id} and not banned for update`,
     tx,
@@ -229,6 +237,10 @@ export async function send(
     await tx.execute(
       sql`insert into message(id,chat_id,author_id,client_message_id,type,content,reply_to_id,forwarded_from) values(${id},${chatId},${u.id},${input.clientMessageId},${type},${JSON.stringify(content)}::jsonb,${input.replyToId ?? null},${forwarded ? JSON.stringify(forwarded) : null}::jsonb)`,
     );
+    if (u.operatorId) await tx.execute(sql`
+      insert into system_profile_audit(profile_id,actor_id,action)
+      values(${u.id},${u.operatorId},${"message.send:"+id})
+    `);
     await tx.execute(sql`update chat set updated_at=now() where id=${chatId}`);
     if (notify) await event(tx, chatId);
     // The message and its per-device push jobs commit together. Replays return above.

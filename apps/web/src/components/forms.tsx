@@ -1,3 +1,4 @@
+import { profileFetch, systemProfileId } from "../lib/system-profile";
 import {X,Search,ArrowLeft,ArrowRight} from "lucide-react";
 import { Form } from "react-aria-components";
 import { Button } from "./app-button";
@@ -56,9 +57,9 @@ export function Profile({
           maxLength={80}
         />
       </Field>
-      <Field label="Email">
+      {!systemProfileId && <Field label="Email">
         <input value={me.email ?? ""} readOnly type="email" />
-      </Field>
+      </Field>}
       {!onboarding && !!me.groups?.length && (
         <p className="field-note">
           Группы: {me.groups.map((g) => g.name).join(", ")}
@@ -77,7 +78,7 @@ export function Profile({
                 const form = new FormData();
                 form.set("file", file);
                 try {
-                  const r = await fetch("/api/avatar", {
+                  const r = await profileFetch("/api/avatar", {
                     method: "POST",
                     body: form,
                   });
@@ -323,6 +324,16 @@ export function MembershipForm({
 }) {
   const [ids, setIds] = useState(group?.members ?? []),
     [busy, setBusy] = useState(false);
+  const [autoChatIds, setAutoChatIds] = useState(group?.autoChatIds ?? []);
+  const [chats, setChats] = useState<{id: string; title: string | null}[] | null>(null);
+  const [chatLoadFailed, setChatLoadFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void api<{id: string; title: string | null}[]>("admin/chats")
+      .then(items => { if (active) setChats(items); })
+      .catch(() => { if (active) setChatLoadFailed(true); });
+    return () => { active = false; };
+  }, []);
   return (
     <Form
       className="dialog-body"
@@ -334,7 +345,7 @@ export function MembershipForm({
           await api(
             group ? `admin/groups/${group.id}` : "admin/groups",
             group ? "PATCH" : "POST",
-            { name: f.get("name"), code: f.get("code"), userIds: ids },
+            { name: f.get("name"), code: f.get("code"), userIds: ids, autoChatIds: chats ? autoChatIds : undefined },
           );
           await done();
         } catch (e) {
@@ -361,6 +372,27 @@ export function MembershipForm({
           pattern="[a-z][a-z0-9_-]{1,63}"
         />
       </Field>
+      <fieldset>
+        <legend>Автогруппы</legend>
+        <p className="field-note">Состав чатов обновляется при назначении или снятии роли.</p>
+        {chats === null ? (
+          <p role="status">{chatLoadFailed ? "Не удалось загрузить список чатов" : "Загружаем чаты…"}</p>
+        ) : chats.length === 0 ? <p>Групповых чатов пока нет</p> : (
+          <div className="people-options">
+            {chats.map(chat => (
+              <label className="person-select" key={chat.id}>
+                <input type="checkbox" checked={autoChatIds.includes(chat.id)}
+                  onChange={e => {
+                    const checked = e.currentTarget.checked;
+                    setAutoChatIds(current => checked ? [...current, chat.id] : current.filter(id => id !== chat.id));
+                  }}
+                />
+                {chat.title || "Групповой чат"}
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
       {group && (
         <div className="people-options">
           {users.map((u) => (

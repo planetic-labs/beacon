@@ -1,3 +1,4 @@
+import { profileContentUrl, profileFetch } from "../lib/system-profile";
 import { ActionMenu } from "./action-menu";
 import { Form } from "react-aria-components";
 import { OverlayDialog } from "./ui";
@@ -161,10 +162,38 @@ export function Storage(){
     {destination&&<Destination spaceId={spaceId} node={destination.node} copy={destination.copy} close={()=>setDestination(null)} done={()=>setDestination(null)}/>}
   </>;
 }
+function DownloadOriginal({url}:{url:string}){
+  const [checking,setChecking]=useState(false);
+  const [error,setError]=useState('');
+  const [needsLogin,setNeedsLogin]=useState(false);
+  async function download(){
+    setChecking(true);
+    setError('');
+    setNeedsLogin(false);
+    try{
+      const response=await profileFetch(url,{method:'HEAD',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(response.status===401){
+        setNeedsLogin(true);
+        setError('Сессия недействительна. Войдите снова, чтобы скачать файл.');
+        return;
+      }
+      if(!response.ok){
+        setError(response.status===403?'У вас нет доступа к этому файлу.':'Файл сейчас недоступен для скачивания. Попробуйте ещё раз.');
+        return;
+      }
+      window.location.assign(profileContentUrl(url));
+    }catch{
+      setError('Не удалось проверить доступ к файлу. Попробуйте ещё раз.');
+    }finally{setChecking(false);}
+  }
+  return <><Button type="button" className="ss-soft-button" disabled={checking} onClick={()=>void download()}><Download size={17}/>{checking?'Проверяем доступ…':'Скачать оригинал'}</Button>
+    {error&&<p role="alert">{error}</p>}
+    {needsLogin&&<Button type="button" className="ss-soft-button" onClick={()=>window.dispatchEvent(new Event('beacon:unauthorized'))}>Войти снова</Button>}</>;
+}
 function Preview({file,close}:{file:FileNode;close:()=>void}){
   const url=`/api/storage/content/${file.id}`;
-  const textQuery=useQuery({queryKey:[...storageKey(),'text',file.id],enabled:file.mime==='text/plain',queryFn:async({signal})=>{const r=await fetch(url,{headers:{Range:'bytes=0-1048575'},signal});if(!r.ok)throw new Error('Не удалось загрузить текст');return r.text();}}),text=textQuery.error?'Не удалось загрузить текст':textQuery.data??'';
-  return <OverlayDialog backdropClassName="ss-modal-backdrop" className="ss-modal ss-preview" title={file.name} close={close}><Button className="ss-modal-close" aria-label="Закрыть просмотр" onClick={close}><X/></Button><h2>{file.name}</h2>{file.mime.startsWith('image/')?<img src={url} alt={file.name}/>:(file.mime.startsWith('video/')||file.mime.startsWith('audio/'))?<StorageCardPreview file={file}/>:file.mime==='application/pdf'?<iframe title={file.name} src={url}/>:file.mime==='text/plain'?<pre>{text}</pre>:<p>Предпросмотр этого формата недоступен.</p>}<a className="ss-soft-button" href={`${url}?download=1`}><Download size={17}/>Скачать оригинал</a></OverlayDialog>;
+  const textQuery=useQuery({queryKey:[...storageKey(),'text',file.id],enabled:file.mime==='text/plain',queryFn:async({signal})=>{const r=await profileFetch(url,{headers:{Range:'bytes=0-1048575'},signal});if(!r.ok)throw new Error('Не удалось загрузить текст');return r.text();}}),text=textQuery.error?'Не удалось загрузить текст':textQuery.data??'';
+  return <OverlayDialog backdropClassName="ss-modal-backdrop" className="ss-modal ss-preview" title={file.name} close={close}><Button className="ss-modal-close" aria-label="Закрыть просмотр" onClick={close}><X/></Button><h2>{file.name}</h2>{file.mime.startsWith('image/')?<img src={profileContentUrl(url)} alt={file.name}/>:(file.mime.startsWith('video/')||file.mime.startsWith('audio/'))?<StorageCardPreview file={file}/>:file.mime==='application/pdf'?<iframe title={file.name} src={profileContentUrl(url)}/>:file.mime==='text/plain'?<pre>{text}</pre>:<p>Предпросмотр этого формата недоступен.</p>}<DownloadOriginal url={`${url}?download=1`}/></OverlayDialog>;
 }
 function FileDetails({file,close}:{file:FileNode;close:()=>void}){
  const query=useStorageNode(file.id),mutation=useStorageMutation(),details=query.data??file;

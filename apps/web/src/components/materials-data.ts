@@ -1,10 +1,11 @@
+import { profileFetch } from "../lib/system-profile";
 import {useQuery} from '@tanstack/react-query';
 import {localGeneration,localAccount} from '../offline';
 import type {MaterialCatalog,Material} from '@beacon/shared';
 class MaterialError extends Error{constructor(message:string,public status:number){super(message);}}
 export async function materialApi<T>(path='',method='GET',body?:unknown,keepalive=false,signal?:AbortSignal):Promise<T>{
  const generation=localGeneration();
- const response=await fetch('/api/materials'+path,{method,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store',keepalive,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
+ const response=await profileFetch('/api/materials'+path,{method,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,cache:'no-store',keepalive,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
  const data=await response.json();if(generation!==localGeneration())throw new DOMException('Account changed','AbortError');if(!response.ok)throw new MaterialError(data.error??'Не удалось загрузить материалы',response.status);return data;
 }
 export function useMaterialCatalog(){

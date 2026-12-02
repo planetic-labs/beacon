@@ -1,3 +1,4 @@
+import { profileFetch, systemProfileId } from "../lib/system-profile";
 import { useEffect, useState, type RefObject } from "react";
 import type { Socket } from "socket.io-client";
 import type { Presence } from "@beacon/shared";
@@ -20,6 +21,10 @@ export function usePresence(userId:string|undefined,socket:RefObject<Socket|null
     const visible=()=>{heartbeat();if(!document.hidden)void refresh();};
     const ready=({id}:{id:string})=>{connectionId=id;};
     const leave=()=>{
+      if(connectionId&&systemProfileId){
+        void profileFetch("/api/v1/presence/leave",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json"},body:JSON.stringify({connectionId})}).catch(()=>{});
+        return;
+      }
       if(connectionId&&typeof navigator.sendBeacon==="function")navigator.sendBeacon("/api/v1/presence/leave",new Blob([JSON.stringify({connectionId})],{type:"application/json"}));
     };
     s.on("presence.connection",ready);

@@ -1,3 +1,4 @@
+import { profileContentUrl, profileFetch } from "../lib/system-profile";
 import { Form } from "react-aria-components";
 import { Button } from "./app-button";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -9,20 +10,20 @@ import { Dialog } from "./ui";
 
 async function upload(packId: string, files: File[]) {
   const data = new FormData(); files.forEach(file => data.append("file", file));
-  const response = await fetch(`/api/stickers/${packId}`, { method: "POST", body: data, signal: AbortSignal.timeout(120000) });
+  const response = await profileFetch(`/api/stickers/${packId}`, { method: "POST", body: data, signal: AbortSignal.timeout(120000) });
   if (response.status === 401) window.dispatchEvent(new Event("beacon:unauthorized"));
   if (!response.ok) throw new Error((await response.json()).error || "Не удалось загрузить стикеры");
 }
 async function requestPacks(method = "GET", id = "", data?: unknown, scope?: "mine" | "all"): Promise<StickerPack[]> {
-  const response = await fetch(`/api/stickers${id ? `/${id}` : ""}${scope ? `?scope=${scope}` : ""}`, { method, headers: data ? { "Content-Type": "application/json" } : undefined, body: data ? JSON.stringify(data) : undefined });
+  const response = await profileFetch(`/api/stickers${id ? `/${id}` : ""}${scope ? `?scope=${scope}` : ""}`, { method, headers: data ? { "Content-Type": "application/json" } : undefined, body: data ? JSON.stringify(data) : undefined });
   if (response.status === 401) window.dispatchEvent(new Event("beacon:unauthorized"));
   if (!response.ok) throw new Error((await response.json()).error || "Не удалось загрузить наборы");
   return response.json();
 }
 function Tiles({ stickers, choose, remove, edit, busy }: { stickers: Sticker[]; choose?: (sticker: Sticker) => void; remove?: (sticker: Sticker) => void; edit?: (sticker: Sticker) => void; busy?: boolean }) {
   return <div className="sticker-grid">{stickers.map(sticker => choose
-    ? <Button type="button" key={sticker.id} title={sticker.label} aria-label={`Отправить стикер ${sticker.label}`} onClick={() => choose(sticker)}><img src={`/media/${sticker.fileId}`} alt={sticker.label} loading="lazy" /></Button>
-    : <div className="sticker-admin-tile" key={sticker.id}><img src={`/media/${sticker.fileId}`} alt={sticker.label} loading="lazy" />{edit && <Button type="button" disabled={busy} aria-label={`Редактировать стикер ${sticker.label}`} onClick={() => edit(sticker)}>Метки</Button>}{remove && <Button type="button" disabled={busy} aria-label={`Удалить стикер ${sticker.label}`} onClick={() => remove(sticker)}>Удалить</Button>}</div>)}</div>;
+    ? <Button type="button" key={sticker.id} title={sticker.label} aria-label={`Отправить стикер ${sticker.label}`} onClick={() => choose(sticker)}><img src={profileContentUrl(`/media/${sticker.fileId}`)} alt={sticker.label} loading="lazy" /></Button>
+    : <div className="sticker-admin-tile" key={sticker.id}><img src={profileContentUrl(`/media/${sticker.fileId}`)} alt={sticker.label} loading="lazy" />{edit && <Button type="button" disabled={busy} aria-label={`Редактировать стикер ${sticker.label}`} onClick={() => edit(sticker)}>Метки</Button>}{remove && <Button type="button" disabled={busy} aria-label={`Удалить стикер ${sticker.label}`} onClick={() => remove(sticker)}>Удалить</Button>}</div>)}</div>;
 }
 export function StickerPicker({ userId, close, choose, notify }: { userId: string; close: () => void; choose: (sticker: Sticker) => void; notify: (error: unknown) => void }) {
   const { packs: catalog, loading, error } = useStickerCatalog(userId);
@@ -110,7 +111,7 @@ function StickerMetadataEditor({ sticker, close, save, notify }: { sticker: Stic
       await save(values.data);
     } catch (error) { notify(error); } finally { setBusy(false); }
   }}>
-    <img className="sticker-editor-image" src={`/media/${sticker.fileId}`} alt={sticker.label} />
+    <img className="sticker-editor-image" src={profileContentUrl(`/media/${sticker.fileId}`)} alt={sticker.label} />
     <label>Название<input aria-label="Название стикера" required maxLength={80} value={label} disabled={busy} onChange={e => setLabel(e.target.value)} /></label>
     <label>Эмодзи<input aria-label="Эмодзи стикера" placeholder="👋 🙂" maxLength={768} value={emojis} disabled={busy} onChange={e => setEmojis(e.target.value)} /></label>
     <p className="field-note">Вставьте эмодзи с клавиатуры устройства. До 12 эмодзи, через пробел. Используется стандарт Unicode.</p>
@@ -142,8 +143,8 @@ export function StickerSuggestions({ userId, text, choose }: { userId: string; t
       onPointerUp={() => { clearHold(); if (held.current) setPreview(null); }} onPointerCancel={() => { clearHold(); setPreview(null); }} onPointerLeave={clearHold}
       onContextMenu={event => event.preventDefault()}
       onClick={() => { if (held.current) { held.current = false; return; } rememberSticker(userId, sticker.id); setPreview(null); choose(sticker); }}>
-      <img src={`/media/${sticker.fileId}`} alt={sticker.label} loading="lazy" />
+      <img src={profileContentUrl(`/media/${sticker.fileId}`)} alt={sticker.label} loading="lazy" />
     </Button>)}</div>
-    {preview && <div className="sticker-suggestion-preview" role="img" aria-label={`Предпросмотр: ${preview.label}`}><img src={`/media/${preview.fileId}`} alt="" /><span>{preview.label}</span></div>}
+    {preview && <div className="sticker-suggestion-preview" role="img" aria-label={`Предпросмотр: ${preview.label}`}><img src={profileContentUrl(`/media/${preview.fileId}`)} alt="" /><span>{preview.label}</span></div>}
   </div>;
 }

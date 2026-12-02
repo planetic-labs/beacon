@@ -1,3 +1,4 @@
+import { profileFetch, profileContentUrl, switchSystemProfile, systemProfileId, systemProfileOperator } from "../lib/system-profile";
 import { Button } from "./app-button";
 import { ModalOverlay, Modal, Dialog as AriaDialog } from "react-aria-components";
 import { cachedResponse, localAccount, localGeneration, acceptAccount, writeCache, reconcileChats, forgetAccount } from "../offline";
@@ -19,7 +20,7 @@ export async function api<T = any>(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(`/api/v1/${path}`, {
+    const response = await profileFetch(`/api/v1/${path}`, {
       signal: controller.signal,
       method,
       headers: { ...extraHeaders, ...(data ? { "Content-Type": "application/json" } : {}) },
@@ -29,14 +30,20 @@ export async function api<T = any>(
     const body = await response.json();
     if (!response.ok) {
       if (response.status === 401 && generation===localGeneration()) {
-        void forgetAccount();
+        if (!systemProfileId) void forgetAccount();
         window.dispatchEvent(new Event("beacon:unauthorized"));
       }
       throw new ApiError(body.error ?? "Не удалось выполнить запрос", response.status);
     }
     if (generation!==localGeneration()) throw new DOMException("Account changed", "AbortError");
     if(method==="GET") {
-      if(path==="me") await acceptAccount(body as User);
+      if(path==="me") {
+        if (systemProfileId && (body.id !== systemProfileId || body.operatorId !== systemProfileOperator)) {
+          switchSystemProfile();
+          throw new DOMException("Account changed", "AbortError");
+        }
+        await acceptAccount(body as User);
+      }
       else if(path==="chats") await reconcileChats(body as Chat[],owner);
       else if(path==="users") await writeCache(path,body,owner);
     }
@@ -61,7 +68,7 @@ export function Avatar({
   extra?: string;
 }) {
   return image ? (
-    <img className={`avatar ${extra}`} src={image} alt={name} />
+    <img className={`avatar ${extra}`} src={profileContentUrl(image)} alt={name} />
   ) : (
     <span className={`avatar ${extra}`}>
       {name
@@ -114,7 +121,7 @@ export function AvatarPicker({
             form.set("file", file);
             if (userId) form.set("userId", userId);
             if (chatId) form.set("chatId", chatId);
-            const r = await fetch("/api/avatar", {
+            const r = await profileFetch("/api/avatar", {
               method: "POST",
               body: form,
             });
