@@ -131,7 +131,7 @@ export function Beacon(): ReactNode {
     if(!me?.id)return;
     let active=true;
     void api<Pick<User,"id"|"name">[]>("system-profiles","GET",undefined,true).then(profiles=>{
-      if(active)setAvailableProfiles(profiles);
+      if(active && Array.isArray(profiles))setAvailableProfiles(profiles);
     }).catch(()=>{});
     return()=>{active=false;};
   },[me?.id, pathname]);
