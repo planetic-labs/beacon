@@ -9,4 +9,9 @@ allowBuilds:
 overrides:
   '@esbuild-kit/core-utils>esbuild': 0.28.2
   # Fastify Static still pins glob 13; use the release fixing cancellation and minimatch DoS.
-  '@fastify/static>glob': 14.0.2
+  '@fastify/static>glob': 14.0.6
+  'glob>minimatch': 11.0.10
+  'socket.io>engine.io': 6.6.12
+  'engine.io>ws': 8.23.0
+  'engine.io-client>ws': 8.23.0
+  'socket.io-adapter>ws': 8.23.0
