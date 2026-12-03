@@ -1,3 +1,4 @@
+import { autoGroupsFor, reconcileAutoGroups, saveAutoGroups } from "@api/modules/chat/auto-groups";
 import {callState,startCall,callAction} from "@api/modules/calls/service";
 import {applyChatSelection} from "@api/modules/chat/selection";
 import {folderList,saveFolder,deleteFolder} from "@api/modules/chat/folders";
@@ -16,6 +17,7 @@ import { sql } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import { db } from "@api/db";
 import { actor, adminOnly, checkOrigin, HttpError } from "@api/lib/http";
+import { manageSystemProfiles } from "@api/modules/auth/system-profiles";
 import {
   rows,
   member,
@@ -44,6 +46,13 @@ async function handler(
     const data = ["GET", "DELETE"].includes(method) ? {} : await request.json();
     const ok = (value: unknown) =>
       Response.json(value, { headers: { "Cache-Control": "no-store" } });
+    if (p[0] === "system-profiles" && p.length === 1 && method === "GET") {
+      return ok(await rows(sql`
+        select u.id,u.name,u.image from system_profile_operator a
+        join "user" u on u.id=a.profile_id
+        where a.operator_id=${u.operatorId ?? u.id} and not u.banned order by u.name,u.id
+      `));
+    }
     if (p[0] === "me") {
       if (method === "GET")
         return ok({
@@ -327,6 +336,8 @@ async function handler(
     }
     if (p[0] === "admin") {
       adminOnly(u);
+      if (p[1] === "system-profiles")
+        return ok(await manageSystemProfiles(u, method, p.slice(2), data));
       if (p[1] === "chats" && method === "GET")
         return ok(
           await rows(
@@ -379,16 +390,20 @@ async function handler(
             tx,
           );
           if (!target) throw new HttpError(404, "Пользователь не найден");
+          const [system] = await rows(sql`select user_id from system_profile where user_id=${id}`, tx);
+          if (system && input.email !== target.email)
+            throw new HttpError(400, "Служебный адрес системного профиля нельзя изменить");
           if (
             target.role === "admin" &&
             !target.banned &&
             (input.banned || input.role !== "admin")
           ) {
             const [c] = await rows(
-              sql`select count(*)::int as count from "user" where role='admin' and not banned`,
+              sql`select count(*)::int as count from "user" u where role='admin' and not banned
+                and not exists(select 1 from system_profile where user_id=u.id)`,
               tx,
             );
-            if (c.count <= 1)
+            if (!system && c.count <= 1)
               throw new HttpError(
                 409,
                 "Нельзя лишить доступа последнего администратора",
@@ -420,10 +435,13 @@ async function handler(
         if (method === "GET")
           return ok(
             await rows(
-              sql`select g.*,coalesce((select json_agg(user_id) from group_member gm where gm.group_id=g.id),'[]'::json) as members from membership_group g order by name`,
+              sql`select g.*,coalesce((select json_agg(user_id) from group_member gm where gm.group_id=g.id),'[]'::json) as members,
+                coalesce((select json_agg(chat_id order by chat_id) from membership_group_auto_chat ac where ac.group_id=g.id),'[]'::json) as "autoChatIds"
+                from membership_group g order by name`,
             ),
           );
         await db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(917340)`);
           await writable(tx, u);
           const [a] = await rows(
             sql`select role from "user" where id=${u.id}`,
@@ -435,32 +453,42 @@ async function handler(
               .object({
                 name: z.string().trim().min(1).max(100),
                 code: z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/),
+                autoChatIds: z.array(uuid).max(1000).optional(),
               })
               .parse(data);
-            await tx.execute(
-              sql`insert into membership_group(name,code) values(${input.name},${input.code})`,
+            const [group] = await rows<{ id: string }>(
+              sql`insert into membership_group(name,code) values(${input.name},${input.code}) returning id`,
+              tx,
             );
+            if (input.autoChatIds) await saveAutoGroups(tx, group.id, input.autoChatIds);
           } else if (method === "PATCH" && p[2]) {
             const id = uuid.parse(p[2]);
             const input = z
               .object({
                 name: z.string().trim().min(1).max(100),
                 userIds: z.array(uuid).max(1000),
+                autoChatIds: z.array(uuid).max(1000).optional(),
               })
               .parse(data);
-            await tx.execute(
-              sql`select id from membership_group where id=${id} for update`,
-            );
-            await tx.execute(
-              sql`update membership_group set name=${input.name} where id=${id}`,
-            );
-            await tx.execute(
-              sql`delete from group_member where group_id=${id}`,
-            );
-            for (const uid of new Set(input.userIds))
-              await tx.execute(
-                sql`insert into group_member(group_id,user_id) values(${id},${uid})`,
-              );
+            const [group] = await rows(sql`select id from membership_group where id=${id} for update`, tx);
+            if (!group) throw new HttpError(404, "Группа не найдена");
+            const previous = new Set((await rows<{ user_id: string }>(
+              sql`select user_id from group_member where group_id=${id}`, tx,
+            )).map(member => member.user_id));
+            const next = new Set(input.userIds);
+            const removed = [...previous].filter(uid => !next.has(uid));
+            const added = [...next].filter(uid => !previous.has(uid));
+            const changed = [...removed, ...added];
+            const before = changed.length ? await autoGroupsFor(tx, changed) : [];
+            await tx.execute(sql`update membership_group set name=${input.name} where id=${id}`);
+            if (input.autoChatIds) await saveAutoGroups(tx, id, input.autoChatIds);
+            for (const uid of removed) {
+              await tx.execute(sql`delete from group_member where group_id=${id} and user_id=${uid}`);
+            }
+            for (const uid of added) {
+              await tx.execute(sql`insert into group_member(group_id,user_id) values(${id},${uid})`);
+            }
+            if (changed.length) await reconcileAutoGroups(tx, before, await autoGroupsFor(tx, changed));
           } else throw new HttpError(405, "Действие недоступно");
         });
         return ok({ ok: true });

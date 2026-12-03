@@ -14,15 +14,29 @@ import { tusRoutes } from "./storage-upload";
 const bodySchema=z.object({spaceId:uuid,parentId:uuid.nullable().default(null),name:nodeName,directory:z.boolean().default(false),size:z.number().int().min(0).max(maxUploadSize).default(0)});
 export async function storageRoutes(app:FastifyInstance){
   await app.register(tusRoutes);
+  app.head('/api/storage/content/:id',run);
   app.route({method:['GET','POST','PATCH','DELETE'],url:'/api/storage',handler:run});
   app.route({method:['GET','POST','PATCH','DELETE'],url:'/api/storage/*',handler:run});
 }
 async function run(request:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply){
   try{
     const headers=fromNodeHeaders(request.headers),u=await actor(headers);adminOnly(u);
-    checkOrigin(new Request(new URL(request.url,process.env.APP_URL),{method:request.method,headers}));
+    if(request.method!=='HEAD')checkOrigin(new Request(new URL(request.url,process.env.APP_URL),{method:request.method,headers}));
     const url=new URL(request.url,process.env.APP_URL),parts=url.pathname.slice('/api/storage'.length).split('/').filter(Boolean);
     const data=request.body instanceof Buffer?JSON.parse(request.body.toString()||'{}'):request.body??{};
+    if(parts[0]==='content'&&request.method==='HEAD'){
+      await transaction(async c=>{
+        const id=uuid.parse(parts[1]);
+        const n=await node(c,id);
+        await access(c,n.space_id,id,u);
+        if(n.directory||n.state!=='ready')throw new HttpError(409,'Файл ещё не готов');
+        const handle=await (await storageForSpace(c,n.space_id)).openRead(id);
+        try{
+          if(!(await handle.stat()).isFile())throw new HttpError(404,'Файл недоступен');
+        }finally{await handle.close();}
+      },false);
+      return reply.code(204).send();
+    }
     if(parts[0]==='content'&&request.method==='GET'){
       const n=await transaction(async c=>{let n=await node(c,uuid.parse(parts[1]));await access(c,n.space_id,n.id,u);await syncDirectory(c,n.space_id,n.parent_id,u);n=await node(c,n.id);await access(c,n.space_id,n.id,u);if(n.directory||n.state!=='ready')throw new HttpError(409,'Файл ещё не готов');await c.query(`insert into storage_user_node(user_id,node_id,visited_at) values($1,$2,now()) on conflict(user_id,node_id) do update set visited_at=now()`,[u.id,n.id]);return n;});
       const size=Number(n.size);let range;

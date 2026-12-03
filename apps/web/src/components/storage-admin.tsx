@@ -1,3 +1,4 @@
+import { profileFetch } from "../lib/system-profile";
 import {Form} from 'react-aria-components';
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
@@ -16,7 +17,7 @@ function StoragePermissions({spaceId}:{spaceId:string}){
  const [parentId,setParentId]=useState<string|null>(null),[notice,setNotice]=useState('');
  const listing=useStorageListing(spaceId,parentId),mutation=useStorageMutation();
  const grants=useQuery({queryKey:[...storageKey(),'grants',spaceId],queryFn:({signal})=>storageApi<Grant[]>(`/grants?spaceId=${spaceId}`,'GET',undefined,signal)});
- const groups=useQuery({queryKey:[...storageKey(),'groups'],queryFn:async({signal})=>{const r=await fetch('/api/v1/admin/groups',{signal});if(!r.ok)throw Error('Не удалось загрузить группы');return r.json() as Promise<{id:string;name:string}[]>;}});
+ const groups=useQuery({queryKey:[...storageKey(),'groups'],queryFn:async({signal})=>{const r=await profileFetch('/api/v1/admin/groups',{signal});if(!r.ok)throw Error('Не удалось загрузить группы');return r.json() as Promise<{id:string;name:string}[]>;}});
  const form=useForm({defaultValues:{groupId:'',access:'read'}}),selectedGroup=form.watch('groupId')||groups.data?.[0]?.id||'';
  const error=listing.error||grants.error||groups.error||mutation.error;
  async function change(run:()=>Promise<unknown>){setNotice('');try{await mutation.mutateAsync(run);setNotice('Права доступа обновлены');}catch{/* Error is rendered from the mutation. */}}

@@ -1,3 +1,6 @@
+import { actor, checkOrigin, HttpError, systemProfileHeader } from "../lib/http";
+import { db } from "../db";
+import { systemProfileAudit } from "../db/schema";
 import { materialsRoutes } from "./controllers/materials";
 import {integrationUploadRoutes} from './controllers/integration-upload';
 import {apiDocumentation} from './api-docs';
@@ -39,6 +42,30 @@ export async function createApp(options: { dev?: boolean; serveWeb?: boolean } =
     if (!status || status >= 500) console.error("ERROR HTTP request failed");
     reply.code(status && status >= 400 && status < 500 ? status : 500)
       .header("Cache-Control", "no-store").send({ error: status === 413 ? "Слишком большой запрос" : "Не удалось выполнить запрос" });
+  });
+  app.addHook("onRequest", async (request, reply) => {
+    const url = new URL(request.url, process.env.APP_URL!);
+    if (["GET", "HEAD"].includes(request.method) &&
+        /^\/(media\/[^/]+|api\/storage\/content\/[^/]+|api\/(?:materials\/[^/]+|storage\/[^/]+\/card)\/(?:cover|content))$/.test(url.pathname)) {
+      const profile = url.searchParams.get("systemProfile");
+      if (profile !== null) request.headers[systemProfileHeader] ??= profile;
+    }
+    if (!request.headers[systemProfileHeader]) return;
+    if (/^\/api\/(?:auth|push\/subscriptions|integrations)(?:\/|$)/.test(url.pathname))
+      return reply.code(403).send({ error: "Откройте личный профиль" });
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
+    const headers = fromNodeHeaders(request.headers);
+    try {
+      checkOrigin(new Request(url, { method: request.method, headers }));
+      const profile = await actor(headers);
+      if (profile.operatorId) await db.insert(systemProfileAudit).values({
+        profileId: profile.id, actorId: profile.operatorId,
+        action: `request:${request.method}:${request.routeOptions.url ?? url.pathname.split("/").slice(1, 3).join("/")}`,
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      return reply.code(error.status).send({ error: error.message });
+    }
   });
   app.addHook("onSend", async (request, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");

@@ -1,3 +1,4 @@
+import { profileFetch } from "../lib/system-profile";
 import { Button } from "./app-button";
 import { useEffect, useState } from "react";
 import { ApiError } from "./ui";
@@ -5,7 +6,7 @@ import { Icon } from "./icon";
 import { pushErrorMessage } from "./push-errors";
 type Settings = { configured: boolean; publicKey: string | null; enabled: boolean; showPreview: boolean; mutedChatIds: string[] };
 export async function pushApi<T = any>(path = "", method = "GET", data?: unknown): Promise<T> {
-  const response = await fetch(`/api/push${path}`, {method,cache:"no-store",signal:AbortSignal.timeout(15000),
+  const response = await profileFetch(`/api/push${path}`, {method,cache:"no-store",signal:AbortSignal.timeout(15000),
     headers:data ? {"Content-Type":"application/json"} : undefined,body:data ? JSON.stringify(data) : undefined});
   const body = await response.json();
   if (!response.ok) throw new ApiError(body.error || "Не удалось настроить уведомления",response.status);

@@ -39,6 +39,17 @@ const createAuth = () => betterAuth({
   baseURL: process.env.APP_URL,
   secret: process.env.BETTER_AUTH_SECRET,
   database: drizzleAdapter(db, { provider: "pg", schema }),
+  databaseHooks: {
+    session: {
+      create: {
+        before: async session => {
+          const [profile] = await db.select({ id: schema.systemProfile.userId })
+            .from(schema.systemProfile).where(eq(schema.systemProfile.userId, session.userId));
+          return !profile;
+        },
+      },
+    },
+  },
   trustedOrigins: [process.env.APP_URL!],
   disabledPaths: [
     "/sign-up/email",
@@ -87,6 +98,9 @@ const createAuth = () => betterAuth({
           .from(schema.user)
           .where(eq(schema.user.email, normalizeEmail(email)));
         if (!u || u.banned) return;
+        const [profile] = await db.select({ id: schema.systemProfile.userId })
+          .from(schema.systemProfile).where(eq(schema.systemProfile.userId, u.id));
+        if (profile) return;
         await mailDelivery.send({
           to: normalizeEmail(email),
           subject: "Код входа в Beacon",

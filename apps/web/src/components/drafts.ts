@@ -1,3 +1,4 @@
+import { profileStorageKey } from "../lib/system-profile";
 import { createDraftBuffer } from "../lib/draft-buffer";
 import { localDrafts, saveDraft, storageProblem } from "../offline";
 import { useEffect, useRef, type RefObject } from "react";
@@ -14,7 +15,7 @@ export function useDraftSync(userId:string|undefined,socket:RefObject<Socket|nul
     if(!userId)return;
     let live=true,ready=false,running=false,refreshing=false;
     const revisions=new Map<string,number>(),dirty=new Map<string,Value>(),legacy=new Map<string,Value>();
-    const storageKey=`beacon:unsynced-drafts:${userId}`;
+    const storageKey=profileStorageKey(`beacon:unsynced-drafts:${userId}`);
     try{const saved=JSON.parse(sessionStorage.getItem(storageKey)??"[]");if(Array.isArray(saved))for(const [id,value] of saved){if(typeof id==="string"&&value&&typeof value.text==="string"&&Array.isArray(value.mentions)){legacy.set(id,value);}}}catch{/* Storage may be unavailable. */}
     const restored=localDrafts(userId).then(rows=>{
       if(!live)return;

@@ -1,3 +1,4 @@
+import { profileHeaders } from "../lib/system-profile";
 import { Button } from "./app-button";
 import { useEffect, useRef, useState } from "react";
 import { attachmentLimits, fileSize, type AttachmentKind } from "@beacon/shared";
@@ -15,7 +16,7 @@ export function AttachmentUpload({file,kind,chatId,replyToId,close,notify,sent}:
     setUploading(true);setProgress(0);
     try {
       await new Promise<void>((resolve,reject)=>{
-        const xhr=new XMLHttpRequest();request.current=xhr;xhr.open("POST","/api/attachments");xhr.timeout=20*60*1000;xhr.responseType="json";
+        const xhr=new XMLHttpRequest();request.current=xhr;xhr.open("POST","/api/attachments");for(const [name,value] of Object.entries(profileHeaders()))xhr.setRequestHeader(name,value);xhr.timeout=20*60*1000;xhr.responseType="json";
         xhr.upload.onprogress=e=>{if(live.current&&e.lengthComputable)setProgress(Math.min(100,Math.round(e.loaded/e.total*100)));};
         xhr.onload=()=>{if(xhr.status===401)window.dispatchEvent(new Event("beacon:unauthorized"));if(xhr.status>=200&&xhr.status<300)resolve();else reject(new Error(xhr.response?.error??"Не удалось отправить файл"));};
         xhr.onerror=()=>reject(new Error("Нет связи. Попробуйте отправить файл ещё раз"));xhr.ontimeout=()=>reject(new Error("Время загрузки истекло. Попробуйте ещё раз"));xhr.onabort=()=>reject(new DOMException("Загрузка отменена","AbortError"));

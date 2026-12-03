@@ -60,6 +60,15 @@ try{
  assert.ok((await api(owner,`?spaceId=${home.id}&parentId=${folder.id}`)).nodes.some((n:{id:string})=>n.id===file.id),'Completed uploads appear in the directory');
  assert.equal((await lstat(path.join(root,'personal','users',`user-${owner.id}`,'Документы','Текст.txt'))).ino,stagedInode,'Publication reuses the Tus file inode instead of copying');
  const content=await request(owner,`/content/${file.id}`,'GET',undefined,{range:'bytes=2-4'});assert.equal(content.status,206);assert.equal(await content.text(),'cde');
+ const downloadPath=`/content/${file.id}?download=1`;
+ assert.equal((await request({cookie:''},downloadPath,'HEAD')).status,401);
+ assert.equal((await request(regular,downloadPath,'HEAD')).status,403);
+ assert.equal((await request(stranger,downloadPath,'HEAD')).status,404);
+ const preflight=await request(owner,downloadPath,'HEAD');
+ assert.equal(preflight.status,204);assert.equal(await preflight.text(),'');
+ const download=await request(owner,downloadPath);
+ assert.match(download.headers.get('content-disposition')??'',/^attachment/);
+ assert.equal(await download.text(),'abcdef');
  assert.equal((await request(stranger,`/content/${file.id}`)).status,404);
  assert.equal((await request(owner,`/${folder.id}`,'PATCH',{parentId:folder.id})).status,400);
  const receiver=await api(owner,'','POST',{spaceId:home.id,name:'Приёмник',directory:true});

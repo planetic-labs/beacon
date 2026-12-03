@@ -232,7 +232,7 @@ button:disabled {
 /* Compact desktop navigation with labels outside the rail. */
 .chat-shell { grid-template-columns: 48px 330px minmax(0, 1fr); }
 .admin-shell { grid-template-columns: 48px minmax(0, 1fr); }
-.nav-rail { padding: 10px 6px; }
+.nav-rail { padding: 10px 6px; z-index: 35; }
 .nav-rail .brand-mark { width: 32px; height: 32px; border-radius: 10px; }
 .rail-action { position: relative; width: 36px; min-height: 36px; border-radius: 10px; }
 .rail-action:hover { background: rgba(255, 255, 255, 0.12); }
@@ -1053,3 +1053,19 @@ html, body { background:var(--system-background,#f7f8fb); }
 .new-group-people { max-height:min(420px,calc(var(--visible-height,100dvh) - 230px)); }
 .new-group-summary { padding:12px; border-radius:14px; background:#f7f8fb; font-size:13px; }
 .new-group-summary p { margin:6px 0 0; color:var(--muted); line-height:1.5; max-height:100px; overflow:auto; overflow-wrap:anywhere; }
+
+.delegated-profile-bar {
+  position: fixed;
+  z-index: 50;
+  inset: auto max(12px, env(safe-area-inset-right)) max(80px, calc(env(safe-area-inset-bottom) + 72px)) auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 10px;
+  border-radius: 16px;
+  background: var(--surface, Canvas);
+  color: var(--text, CanvasText);
+  box-shadow: 0 2px 12px #0002;
+}

@@ -1,3 +1,4 @@
+import { fromNodeHeaders } from "better-auth/node";
 import type { FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
 import { Transform } from "node:stream";
@@ -28,7 +29,7 @@ export async function attachmentRoutes(app:FastifyInstance) {
     onRequest:async(request,reply)=>{
       try {
         checkOrigin(new Request(process.env.APP_URL!,{method:"POST",headers:new Headers(Object.entries(request.headers).flatMap(([key,value])=>typeof value==="string"?[[key,value]]:[]))}));
-        await actor(new Headers({cookie:request.headers.cookie??""}));
+        await actor(fromNodeHeaders(request.headers));
         if(active>=2)throw new HttpError(429,"Сейчас загружаются другие файлы. Попробуйте чуть позже");
         active++;leases.add(request);
       }catch(error){reply.code(error instanceof HttpError?error.status:401).send({error:error instanceof HttpError?error.message:"Войдите в приложение"});}
@@ -37,7 +38,7 @@ export async function attachmentRoutes(app:FastifyInstance) {
     let saved:string|undefined;
     const timeout=setTimeout(()=>request.raw.destroy(new Error("Upload timeout")),20*60*1000);
     try {
-      const user=await actor(new Headers({cookie:request.headers.cookie??""}));
+      const user=await actor(fromNodeHeaders(request.headers));
       const fields:Record<string,string>={};let uploaded:{id:string;name:string;size:number;mime:AttachmentMime}|undefined;
       let input:z.infer<typeof metadata>|undefined;
       for await(const part of request.parts()){

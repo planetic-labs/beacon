@@ -1,3 +1,4 @@
+import { profileFetch } from "../lib/system-profile";
 import { useEffect, useState } from "react";
 import { stickerCatalogSchema } from "@beacon/shared";
 import type { StickerPack } from "@beacon/shared";
@@ -19,7 +20,7 @@ async function refresh(userId: string) {
   if (requests.has(userId)) return requests.get(userId);
   const request = (async () => {
     const previous = read(userId);
-    const response = await fetch("/api/stickers", { cache: "no-store", headers: previous.etag ? { "If-None-Match": previous.etag } : {}, signal: AbortSignal.timeout(15000) });
+    const response = await profileFetch("/api/stickers", { cache: "no-store", headers: previous.etag ? { "If-None-Match": previous.etag } : {}, signal: AbortSignal.timeout(15000) });
     if (response.status === 401) { cache.delete(userId); try { localStorage.removeItem(storageKey(userId)); } catch {} window.dispatchEvent(new Event("beacon:unauthorized")); }
     if (response.status === 304) return;
     if (!response.ok) throw new Error("Не удалось загрузить стикеры");

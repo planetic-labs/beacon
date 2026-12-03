@@ -35,11 +35,12 @@ const admin = createRoute({ getParentRoute: () => app, path: "/admin" });
 const adminStickers = createRoute({ getParentRoute: () => app, path: "/admin/stickers" });
 const adminUsers = createRoute({ getParentRoute: () => app, path: "/admin/users" });
 const adminGroups = createRoute({ getParentRoute: () => app, path: "/admin/groups" });
+const adminSystemProfiles = createRoute({ getParentRoute: () => app, path: "/admin/system-profiles" });
 const adminStorage = createRoute({ getParentRoute: () => app, path: "/admin/storage" });
 const adminChats = createRoute({ getParentRoute: () => app, path: "/admin/chats" });
 const consent = createRoute({ getParentRoute: () => root, path: "/consent", component: Consent });
 export const router = createRouter({
-  routeTree: root.addChildren([app.addChildren([index, chat, materials, material, storage, more, myStickers, home, people, profile, settings, settingsProfile, settingsSecurity, settingsNotifications, settingsStickers, settingsFolders, settingsData, settingsAbout, admin, adminStickers, adminUsers, adminGroups, adminChats, adminStorage]), consent]),
+  routeTree: root.addChildren([app.addChildren([index, chat, materials, material, storage, more, myStickers, home, people, profile, settings, settingsProfile, settingsSecurity, settingsNotifications, settingsStickers, settingsFolders, settingsData, settingsAbout, admin, adminStickers, adminUsers, adminSystemProfiles, adminGroups, adminChats, adminStorage]), consent]),
   defaultPreload: "intent",
 });
 declare module "@tanstack/react-router" {

@@ -1,3 +1,4 @@
+import { profileFetch } from "../lib/system-profile";
 import {X,Square,Send,Mic,RotateCcw,FileText} from "lucide-react";
 import {RecordingWave} from "./recording-wave";
 import "../voice-recording.css";
@@ -97,7 +98,7 @@ export function RecordingDialog({ inline=false,transcribed,kind, chatId, replyTo
     const timeout=setTimeout(()=>controller.abort(),150000);
     try{
       const form=new FormData();form.set("chatId",chatId);form.set("file",blob.current,"recording");
-      const response=await fetch("/api/transcriptions",{method:"POST",body:form,signal:controller.signal});
+      const response=await profileFetch("/api/transcriptions",{method:"POST",body:form,signal:controller.signal});
       if(response.status===401)window.dispatchEvent(new Event("beacon:unauthorized"));
       const result=await response.json();if(!response.ok)throw new Error(result.error||"Не удалось расшифровать запись");
       if(typeof result.text!=="string"||!result.text.trim())throw new Error("В записи не удалось распознать речь");
@@ -112,7 +113,7 @@ export function RecordingDialog({ inline=false,transcribed,kind, chatId, replyTo
     try {
       const form = new FormData(); form.set("chatId", chatId); form.set("kind", kind); form.set("clientMessageId", clientId.current);
       form.set("file", blob.current, "recording"); if (replyToId) form.set("replyToId", replyToId);
-      const response = await fetch("/api/recordings", { method: "POST", body: form, signal: controller.signal });
+      const response = await profileFetch("/api/recordings", { method: "POST", body: form, signal: controller.signal });
       if (response.status === 401) window.dispatchEvent(new Event("beacon:unauthorized"));
       if (!response.ok) throw new Error((await response.json()).error || "Не удалось отправить запись");
       close(); await sent(chatId);

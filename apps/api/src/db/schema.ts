@@ -9,6 +9,7 @@ import {
   bigint,
   jsonb,
   primaryKey,
+  foreignKey,
   index,
   uniqueIndex,
   check,
@@ -58,6 +59,32 @@ export const user = pgTable("user", {
   createdAt: time("created_at"),
   updatedAt: time("updated_at"),
 }, (t) => [check("user_email_canonical", sql`${t.email} = lower(btrim(${t.email}))`)]);
+// A system profile uses the ordinary user identity for roles and membership.
+export const systemProfile = pgTable("system_profile", {
+  userId: uuid("user_id").primaryKey().references(() => user.id),
+  createdBy: uuid("created_by").notNull().references(() => user.id),
+  createdAt: time("created_at"),
+});
+export const systemProfileOperator = pgTable("system_profile_operator", {
+  profileId: uuid("profile_id").notNull().references(() => systemProfile.userId),
+  operatorId: uuid("operator_id").notNull().references(() => user.id),
+  grantedBy: uuid("granted_by").notNull().references(() => user.id),
+  grantedAt: time("granted_at"),
+}, (t) => [
+  primaryKey({ columns: [t.profileId, t.operatorId] }),
+  index("system_profile_operator_user_idx").on(t.operatorId),
+  check("system_profile_operator_distinct", sql`${t.profileId} <> ${t.operatorId}`),
+]);
+
+export const systemProfileAudit = pgTable("system_profile_audit", {
+  id: id(),
+  profileId: uuid("profile_id").notNull().references(() => systemProfile.userId),
+  actorId: uuid("actor_id").notNull().references(() => user.id),
+  operatorId: uuid("operator_id").references(() => user.id),
+  action: text("action").notNull(),
+  createdAt: time("created_at"),
+});
+
 export const session = pgTable(
   "session",
   {
@@ -172,6 +199,13 @@ export const chats = pgTable(
   },
   (t) => [check("chat_kind_check", sql`${t.kind} in ('direct','group','saved')`)],
 );
+export const groupAutoChats = pgTable("membership_group_auto_chat", {
+  groupId: uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  chatId: uuid("chat_id").notNull().references(() => chats.id, { onDelete: "cascade" }),
+}, (t) => [
+  primaryKey({ columns: [t.groupId, t.chatId] }),
+  index("membership_group_auto_chat_chat_idx").on(t.chatId),
+]);
 export const chatMembers = pgTable(
   "chat_member",
   {
@@ -193,6 +227,17 @@ export const chatMembers = pgTable(
     index("chat_member_user_idx").on(t.userId),
   ],
 );
+export const systemProfileDraft = pgTable("system_profile_draft", {
+  chatId: uuid("chat_id").notNull(),
+  profileId: uuid("profile_id").notNull().references(() => systemProfile.userId),
+  operatorId: uuid("operator_id").notNull().references(() => user.id),
+  draft: jsonb("draft").notNull(),
+  revision: integer("revision").notNull().default(1),
+}, t => [
+  primaryKey({ columns: [t.profileId, t.operatorId, t.chatId] }),
+  foreignKey({ columns: [t.chatId, t.profileId], foreignColumns: [chatMembers.chatId, chatMembers.userId] }).onDelete("cascade"),
+]);
+
 export const messages = pgTable(
   "message",
   {

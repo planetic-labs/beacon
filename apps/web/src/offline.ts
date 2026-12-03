@@ -1,3 +1,4 @@
+import { profileStorageKey, systemProfileId, systemProfileOperator } from "./lib/system-profile";
 import Dexie, { type Table } from "dexie";
 import type { User, Chat, Message, Pending, Mention, OfflineSnapshot } from "@beacon/shared";
 
@@ -11,7 +12,7 @@ class DeviceDatabase extends Dexie {
   outbox!: Table<OutboxRow, string>;
   reads!: Table<ReadRow,string>;
   constructor() {
-    super("beacon-device-v1");
+    super(systemProfileId ? `beacon-delegated-${systemProfileOperator}-${systemProfileId}` : "beacon-device-v1");
     this.version(1).stores({ cache: "key,account", drafts: "key,account", outbox: "key,account", reads:"key,account" });
   }
 }
@@ -53,6 +54,7 @@ export async function writeCache(name: string, value: unknown, owner = account, 
   } catch { storageProblem(); }
 }
 export async function restoreAccount() {
+  if (systemProfileId) return;
   try {
     account = localStorage.getItem(marker) || undefined;
     return await readCache<User>("me");
@@ -60,9 +62,9 @@ export async function restoreAccount() {
 }
 export async function acceptAccount(user: User) {
   if (account !== user.id) {
-    await forgetAccount();
+    if (!systemProfileId) await forgetAccount();
     account = user.id; generation++;
-    try { localStorage.setItem(marker, user.id); } catch { storageProblem(); }
+    try { if (!systemProfileId) localStorage.setItem(marker, user.id); } catch { storageProblem(); }
   }
   await writeCache("me", user);
 }
@@ -70,10 +72,10 @@ export async function forgetAccount() {
   const owner = account;
   account = undefined; generation++;
   // Clear the bootstrap pointer synchronously, before any asynchronous cleanup.
-  try { localStorage.removeItem(marker); } catch { /* A blocked store has no bootstrap pointer. */ }
+  try { if (!systemProfileId) localStorage.removeItem(marker); } catch { /* A blocked store has no bootstrap pointer. */ }
   if (owner) {
     for (const name of [`pending:${owner}`, `update-drafts:${owner}`, `beacon:unsynced-drafts:${owner}`]) {
-      try { sessionStorage.removeItem(name); } catch { /* May be unavailable. */ }
+      try { sessionStorage.removeItem(profileStorageKey(name)); } catch { /* May be unavailable. */ }
     }
     await deviceDB.transaction("rw", deviceDB.cache, deviceDB.drafts, deviceDB.outbox, deviceDB.reads, async () => {
       await deviceDB.cache.where("account").equals(owner).delete();

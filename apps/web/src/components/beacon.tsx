@@ -1,3 +1,4 @@
+import { profileFetch, profileStorageKey, switchSystemProfile, systemProfileId, systemProfileOperator } from "../lib/system-profile";
 import {ChatInfo} from "./chat-info";
 import {Calls,startPersonalCall} from "./calls";
 import { Phone, Video } from "lucide-react";
@@ -15,6 +16,7 @@ import { MessageActions } from "./message-actions";
 import { Home } from "./home";
 import { Materials } from "./materials";
 import { Storage } from "./storage";
+import { SystemProfiles } from "./system-profiles";
 import { StorageAdmin } from "./storage-admin";
 import { ComposerFrame, createComposerState } from "./composer-state";
 import { DeviceData } from "./device-data";
@@ -124,6 +126,15 @@ export function Beacon(): ReactNode {
     [me, setMe] = useState<User | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
+  const [availableProfiles,setAvailableProfiles]=useState<Pick<User,"id"|"name">[]>([]);
+  useEffect(()=>{
+    if(!me?.id)return;
+    let active=true;
+    void api<Pick<User,"id"|"name">[]>("system-profiles","GET",undefined,true).then(profiles=>{
+      if(active && Array.isArray(profiles))setAvailableProfiles(profiles);
+    }).catch(()=>{});
+    return()=>{active=false;};
+  },[me?.id, pathname]);
   const requestedSection = (pathname === "/settings" || pathname.startsWith("/settings/")) ? "profile" : pathname === "/admin" || pathname.startsWith("/admin/") ? "admin" : pathname === "/storage" ? "storage" : (pathname === "/materials" || pathname.startsWith("/materials/")) ? "materials" : (pathname === "/more" || pathname.startsWith("/more/")) ? "more" : pathname === "/home" ? "home" : "chats";
   const adminOnlySection = requestedSection === "storage" || requestedSection === "home";
   const section = me?.role !== "admin" && adminOnlySection ? "chats" : requestedSection;
@@ -133,6 +144,7 @@ export function Beacon(): ReactNode {
   const adminSections = [
     { path: "/admin/users", title: "Пользователи", icon: "profile" },
     { path: "/admin/stickers", title: "Стикеры", icon: "sticker" },
+    { path: "/admin/system-profiles", title: "Системные профили", icon: "profile" },
     { path: "/admin/groups", title: "Группы пользователей", icon: "users" },
     { path: "/admin/chats", title: "Групповые чаты", icon: "chats" },
     { path: "/admin/storage", title: "Хранилища", icon: "storage" },
@@ -143,8 +155,7 @@ export function Beacon(): ReactNode {
   ] as const;
   const settingsSections = [
     {path:"/settings/profile",title:"Профиль",icon:"profile"},
-    {path:"/settings/security",title:"Ключи доступа",icon:"key"},
-    {path:"/settings/notifications",title:"Push-уведомления",icon:"bell"},
+    ...(!systemProfileId ? [{path:"/settings/security",title:"Ключи доступа",icon:"key"}, {path:"/settings/notifications",title:"Push-уведомления",icon:"bell"}] as const : []),
     {path:"/settings/folders",title:"Папки чатов",icon:"chats"},
     {path:"/settings/data",title:"Данные на устройстве",icon:"storage"},
     {path:"/settings/about",title:"О приложении",icon:"info"},
@@ -222,7 +233,7 @@ export function Beacon(): ReactNode {
     drafts.current={};mentionDrafts.current={};mentions.current=[];
     draftValue.current="";setDraftValue("");
     if (!me?.id) return;
-    const key = `update-drafts:${me.id}`;
+    const key = profileStorageKey(`update-drafts:${me.id}`);
     try {
       const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
       if (saved && typeof saved === "object" && !Array.isArray(saved)) {
@@ -238,7 +249,7 @@ export function Beacon(): ReactNode {
       if (busy || context?.kind === "edit") { event.preventDefault(); return; }
       const saved = { ...drafts.current };
       if (selected) saved[selected] = draftValue.current;
-      try { sessionStorage.setItem(`update-drafts:${me.id}`, JSON.stringify(saved)); }
+      try { sessionStorage.setItem(profileStorageKey(`update-drafts:${me.id}`), JSON.stringify(saved)); }
       catch { if (Object.values(saved).some(text => text.length)) event.preventDefault(); }
     };
     window.addEventListener("beacon:before-update", save);
@@ -406,6 +417,7 @@ export function Beacon(): ReactNode {
       }catch(e){notify(e)}
     };
     const listener=(event:MessageEvent)=>{
+      if(systemProfileId)return;
       if(event.data?.type==="beacon:open-chat")void open(event.data.chatId);
       if(event.data?.type==="beacon:calls-changed")window.dispatchEvent(new Event("beacon:calls-changed"));
     };
@@ -413,7 +425,7 @@ export function Beacon(): ReactNode {
     const routeChat = pathname.startsWith("/chats/") ? pathname.slice("/chats/".length) : legacyChat;
     if (routeChat && routeChat !== selectedRef.current) void open(routeChat);
     else if (pathname === "/" && !routeChat) { setSelected(null); selectedRef.current = null; }
-    void syncPushDevice().catch(()=>{});
+    if (!systemProfileId) void syncPushDevice().catch(()=>{});
     return()=>{live=false;navigator.serviceWorker?.removeEventListener("message",listener)};
   },[me?.id,me?.firstName,me?.lastName,pathname,legacyChat]);
   useEffect(() => {
@@ -431,6 +443,7 @@ export function Beacon(): ReactNode {
     const accountChanged=()=>location.reload();
     window.addEventListener("beacon:account-changed",accountChanged);
     const unauthorized = () => {
+      if(systemProfileId){switchSystemProfile();return;}
       setMe(null);
       setChats([]);
       setMessages([]);
@@ -473,6 +486,7 @@ export function Beacon(): ReactNode {
     void refreshLists().catch(notify);
     const s = io(import.meta.env.VITE_SOCKET_URL || undefined, {
       withCredentials: true,
+      auth:{systemProfile:systemProfileId},
     });
     setOnline(false);
     socket.current = s;
@@ -487,7 +501,7 @@ export function Beacon(): ReactNode {
     });
     s.on("disconnect", (reason) => {
       setOnline(false);
-      if (reason === "io server disconnect") void refreshMe();
+      if (reason === "io server disconnect") void refreshMe().then(()=>{if(systemProfileId&&!s.connected)s.connect();});
     });
     s.on("connect_error", () => {
       setOnline(false);
@@ -643,7 +657,7 @@ export function Beacon(): ReactNode {
       try{
         // Migrate the previous per-tab queue without changing its idempotency keys.
         let legacy:Pending[]=[];
-        try{const value=JSON.parse(sessionStorage.getItem(`pending:${owner}`)??"[]");if(Array.isArray(value))legacy=value;}catch{/* IndexedDB remains usable when sessionStorage is blocked. */}
+        try{const value=JSON.parse(sessionStorage.getItem(profileStorageKey(`pending:${owner}`))??"[]");if(Array.isArray(value))legacy=value;}catch{/* IndexedDB remains usable when sessionStorage is blocked. */}
         if(Array.isArray(legacy))for(const item of legacy)if(item?.clientMessageId&&!item.stickerId&&!item.forwardId&&!item.forwards)await enqueue(owner,item);
         const saved=await queued(owner);
         if(live&&localAccount()===owner){setPending(previous=>[...new Map([...saved,...(Array.isArray(legacy)?legacy.filter(item=>item?.stickerId||item?.forwardId||item?.forwards):[]),...previous].map(item=>[item.clientMessageId,item])).values()]);setQueueReady(owner);}
@@ -652,7 +666,7 @@ export function Beacon(): ReactNode {
     return()=>{live=false;};
   },[me?.id]);
   useEffect(()=>{
-    if(me&&queueReady===me.id)try{sessionStorage.setItem(`pending:${me.id}`,JSON.stringify(pending.filter(item=>item.stickerId||item.forwardId||item.forwards)));}catch{/* Non-text pending items retain their previous per-tab behavior. */}
+    if(me&&queueReady===me.id)try{sessionStorage.setItem(profileStorageKey(`pending:${me.id}`),JSON.stringify(pending.filter(item=>item.stickerId||item.forwardId||item.forwards)));}catch{/* Non-text pending items retain their previous per-tab behavior. */}
   },[pending,queueReady,me?.id]);
   useEffect(()=>{if(!pending.some(item=>!item.failed))return;const timer=setInterval(()=>setRetryTick(n=>n+1),5000);return()=>clearInterval(timer);},[pending]);
   async function deliver(item: Pending) {
@@ -744,7 +758,7 @@ export function Beacon(): ReactNode {
         photos.forEach(photo => form.append("file", photo)); form.set("chatId", chatId);
         form.set("clientMessageId", photoMessageId.current); form.set("text", draftValue.current); form.set("mentions",JSON.stringify(mentions.current));
         if (context?.message.id) form.set("replyToId", context.message.id);
-        const response = await fetch("/api/photos", { method: "POST", body: form, signal: AbortSignal.timeout(120000) });
+        const response = await profileFetch("/api/photos", { method: "POST", body: form, signal: AbortSignal.timeout(120000) });
         if (response.status === 401) window.dispatchEvent(new Event("beacon:unauthorized"));
         if (!response.ok) throw new Error((await response.json()).error || "Не удалось отправить фото");
         drafts.current[chatId] = "";
@@ -1007,6 +1021,13 @@ export function Beacon(): ReactNode {
       </Button>
     </div>
   );
+  if (!me && systemProfileId)
+    return <main className="auth-shell"><section className="auth-card minimal">
+      {toast}
+      <p>Не удалось открыть системный профиль.</p>
+      <Button type="button" className="secondary-button" onClick={()=>void refreshMe()}>Повторить</Button>
+      <Button type="button" className="text-button" onClick={()=>switchSystemProfile()}>Вернуться в личный профиль</Button>
+    </section></main>;
   if (!me)
     return (
       <div ref={appFrame} className="app" data-device={device}>
@@ -1273,11 +1294,17 @@ export function Beacon(): ReactNode {
   return (
     <MobileInteractions.Provider value={device==="mobile"}><div ref={appFrame} className="app" data-device={device}>
       {toast}
+      {systemProfileId && <div className="delegated-profile-bar">
+        <span>Системный профиль · {me.name}</span>
+        <Button type="button" className="secondary-button" onClick={()=>switchSystemProfile()}>Вернуться в личный профиль</Button>
+      </div>}
       <Calls key={me.id} userId={me.id} notify={notify}/>
       {section === "home" ? <div className="home-shell">{nav}<Home key={me.id} name={me.firstName} chats={()=>setSection("chats")} saved={()=>void openSaved()} materials={()=>setSection("materials")} storage={()=>me.role==="admin"?setSection("storage"):setUpcomingService("Хранилище")}/>{mobileNavigation}</div> : section === "more" && pathname === "/more/stickers" ? <div className="more-shell administration-shell personal-stickers-shell">{nav}<main className="more-main"><header className="admin-header"><Button className="icon-button" aria-label="Назад в Ещё" onClick={()=>setSection("more")}><Icon name="back"/></Button><div className="admin-title"><h1>Мои стикеры</h1></div></header><div className="settings-main"><StickerAdmin key="mine" scope="mine" notify={notify}/></div></main>{mobileNavigation}</div> : section === "more" ? <div className="more-shell">{nav}<main className="more-main">
         <header className="more-profile"><Avatar name={me.name} image={me.image}/><h1>{me.name}</h1></header>
         <nav className="more-links" aria-label="Дополнительные разделы">
           <Button onClick={()=>void navigate({to:"/more/stickers",search:{}})}><Icon name="sticker"/><span>Мои стикеры</span><ChevronRight/></Button>
+          {availableProfiles.filter(profile=>profile.id!==me.id).map(profile=><Button type="button" key={profile.id}
+            onClick={()=>switchSystemProfile(profile.id, systemProfileOperator ?? me.id)}><Icon name="profile"/><span>Перейти в профиль «{profile.name}»</span><ChevronRight/></Button>)}
           <Button onClick={()=>setSection("profile")}><Icon name="settings"/><span>Настройки</span><ChevronRight/></Button>
           {me.role==="admin"&&<Button onClick={()=>setSection("admin")}><ShieldCheck/><span>Администрирование</span><ChevronRight/></Button>}
         </nav>
@@ -1665,16 +1692,20 @@ export function Beacon(): ReactNode {
                 : (
                 <>
                   <Profile me={me} refresh={refreshMe} notify={notify} />
-                  <Button
+                  {availableProfiles.filter(profile=>profile.id!==me.id).map(profile=><Button type="button"
+                    className="secondary-button" key={profile.id} onClick={()=>switchSystemProfile(profile.id, systemProfileOperator ?? me.id)}>
+                    Перейти в профиль «{profile.name}»
+                  </Button>)}
+                  {!systemProfileId && <Button
                     className="secondary-button"
                     onClick={async () => {
                       await forgetPushDevice().catch(()=>{});
                       await authClient.signOut();
                       await forgetAccount();
                       try{
-                        sessionStorage.removeItem(`pending:${me.id}`);
-                        sessionStorage.removeItem(`update-drafts:${me.id}`);
-                        sessionStorage.removeItem(`beacon:unsynced-drafts:${me.id}`);
+                        sessionStorage.removeItem(profileStorageKey(`pending:${me.id}`));
+                        sessionStorage.removeItem(profileStorageKey(`update-drafts:${me.id}`));
+                        sessionStorage.removeItem(profileStorageKey(`beacon:unsynced-drafts:${me.id}`));
                       }catch{/* Logout must work when per-tab storage is blocked. */}
                       setMe(null);
                       setSection("chats");
@@ -1684,9 +1715,10 @@ export function Beacon(): ReactNode {
                     }}
                   >
                     Выйти из аккаунта
-                  </Button>
+                  </Button>}
                 </>
               ) : me.role !== "admin" ? <p>Этот раздел доступен только администраторам.</p>
+              : adminPage.path === "/admin/system-profiles" ? <SystemProfiles users={users} notify={notify}/>
               : adminPage.path === "/admin/storage" ? <StorageAdmin key={me.id}/>
               : adminPage.path === "/admin/stickers" ? <StickerAdmin key="all" scope="all" notify={notify} />
               : adminPage.path === "/admin/groups" ? (

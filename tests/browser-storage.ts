@@ -38,7 +38,11 @@ try{for(const width of [1440,390,320]){
   if(body.name==='Документы')await route.fulfill({status:409,json:{error:'Такое имя уже существует'}});else await route.fulfill({json:{...folder,id:'019a0000-0000-7000-8000-000000000005',name:body.name}});return;
  }
  const value=p==='/api/v1/me'?me:p==='/api/v1/users'?[me]:p==='/api/push'?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:p==='/api/storage/spaces'?[space]:p==='/api/storage'?{nodes:url.searchParams.has('parentId')?(fileParent===folder.id?[{...file,parent_id:fileParent}]:[]):[folder,...(fileParent===null?[file]:[]),...formatExamples,...Array.from(uploads.values()).filter(item=>item.ready).map(item=>({...file,...item,state:'ready'}))],breadcrumbs:url.searchParams.has('parentId')?[{id:folder.id,name:folder.name}]:[],canWrite:true}:p===`/api/storage/${file.id}`?file:[];
- if(p===`/api/storage/content/${file.id}`)await route.fulfill({body:'abcdef'});else await route.fulfill({json:value});});
+ if(p===`/api/storage/content/${file.id}`){
+  if(route.request().method()==='HEAD')return route.fulfill({status:401});
+  if(url.searchParams.has('download'))errors.push('Download started after rejected access check');
+  await route.fulfill({body:'abcdef'});
+ }else await route.fulfill({json:value});});
  await page.goto(`${base}/storage`);await expect(page.getByRole('button',{name:'Добавить хранилище',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Загрузить',exact:true})).toBeEnabled();await expect(page.getByRole('button',{name:'Новая папка',exact:true})).toBeEnabled();
  if(width<=780)await page.getByRole('button',{name:'Открыть меню хранилища'}).click();
  await expect(page.locator('.ss-storage-sub')).toHaveText('Свободно 40 ГБ из 100 ГБ');await expect(page.getByRole('meter',{name:'Заполненность хранилища Домашнее'})).toHaveAttribute('aria-valuenow','60');
@@ -102,7 +106,7 @@ try{for(const width of [1440,390,320]){
  const waiting=Array.from(uploads.values()).slice(1);for(const item of waiting)await expect(page.getByRole('button',{name:item.name,exact:true})).toHaveCount(0);
  waiting[0].ready=true;await expect(page.getByRole('button',{name:waiting[0].name,exact:true})).toBeVisible();await expect(page.getByRole('button',{name:waiting[1].name,exact:true})).toHaveCount(0);
  await page.getByRole('searchbox',{name:'Поиск файлов'}).fill('Заметка');await expect(page.getByRole('button',{name:'Документы',exact:true})).toHaveCount(0);
- await page.getByRole('button',{name:'Заметка.txt',exact:true}).click();await expect(page.getByRole('dialog',{name:'Заметка.txt'})).toBeVisible();await expect(page.locator('.ss-preview pre')).toHaveText('abcdef');await page.getByRole('button',{name:'Закрыть просмотр'}).click();
+ await page.getByRole('button',{name:'Заметка.txt',exact:true}).click();await expect(page.getByRole('dialog',{name:'Заметка.txt'})).toBeVisible();await expect(page.locator('.ss-preview pre')).toHaveText('abcdef');await page.getByRole('button',{name:'Скачать оригинал'}).click();await expect(page.getByRole('alert')).toContainText('Сессия недействительна');await expect(page.getByRole('button',{name:'Войти снова'})).toBeVisible();await page.getByRole('button',{name:'Закрыть просмотр'}).click();
  await page.getByRole('searchbox',{name:'Поиск файлов'}).fill('');await page.getByRole('button',{name:'Документы',exact:true}).click();await expect(page.getByRole('navigation',{name:'Путь к папке'})).toContainText('Документы');
  if(width<=780){
   const nav=page.getByRole('navigation',{name:'Навигация',exact:true});await expect(nav).toBeVisible();await expect(nav.getByRole('button',{name:'Хранилище',exact:true})).toHaveAttribute('aria-current','page');
