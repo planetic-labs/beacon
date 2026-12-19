@@ -24,15 +24,16 @@ const address=app.server.address();if(!address||typeof address==='string')throw 
 const base=`http://127.0.0.1:${address.port}`,origin=process.env.APP_URL!;
 const ctx=await auth.$context;
 async function account(role:string){const id=v7();await pool.query('insert into "user"(id,name,email,email_verified,role) values($1,$2,$3,true,$4)',[id,'Тестовый пользователь',`storage-${id}@example.com`,role]);const session=await ctx.internalAdapter.createSession(id);if(!session)throw new Error('No session');const cookie=`${ctx.authCookies.sessionToken.name}=${encodeURIComponent(`${session.token}.${await makeSignature(session.token,process.env.BETTER_AUTH_SECRET!)}`)}`;return{id,cookie};}
-const admin=await account('admin'),owner=await account('admin'),stranger=await account('admin'),regular=await account('user');
+const admin=await account('admin'),owner=await account('user'),stranger=await account('admin'),regular=await account('user');
 async function request(user:{cookie:string},url:string,method='GET',body?:unknown,headers:Record<string,string>={}){return fetch(`${base}/api/storage${url}`,{method,headers:{cookie:user.cookie,origin,...(body?{'content-type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):undefined});}
 async function api(user:{cookie:string},url:string,method='GET',body?:unknown){const r=await request(user,url,method,body);const data=await r.json();assert.equal(r.ok,true,`${method} ${url}: ${r.status} ${JSON.stringify(data)}`);return data;}
 async function ready(id:string,user=owner){for(let i=0;i<80;i++){const n=await api(user,`/${id}`);if(n.state==='ready')return n;await new Promise(r=>setTimeout(r,100));}throw new Error('Job timed out');}
 try{
  await mkdir(path.join(root,'personal','users',`user-${owner.id}`),{recursive:true});
  await writeFile(path.join(root,'personal','users',`user-${owner.id}`,'Прежний файл.txt'),'old personal content');
- for(const path of ['/spaces','?spaceId='+v7(),'/content/'+v7()])assert.equal((await request(regular,path)).status,403);
- const deniedTus=await fetch(`${base}/api/storage/uploads`,{method:'POST',headers:{cookie:regular.cookie,origin,'tus-resumable':'1.0.0','upload-length':'0'}});assert.equal(deniedTus.status,403);
+ assert.equal((await request({cookie:''},'/spaces')).status,401);
+ const regularSpaces=await api(regular,'/spaces');
+ assert.ok(regularSpaces.length>0&&regularSpaces.every((s:{owner_id:string})=>s.owner_id===regular.id));
  const [home]=await api(owner,'/spaces');assert.equal(home.owner_id,owner.id);const disk=await statfs(path.join(root,'personal'),{bigint:true});assert.equal(home.online,true);assert.equal(home.total,Number(disk.blocks*disk.bsize));assert.ok(home.free>=0&&home.free<=home.total);
  const previous=(await api(owner,`?spaceId=${home.id}`)).nodes.find((n:{name:string})=>n.name==='Прежний файл.txt');assert.ok(previous);assert.equal(await(await request(owner,`/content/${previous.id}`)).text(),'old personal content');
  assert.equal((await request(stranger,`?spaceId=${home.id}`)).status,404);assert.equal((await request(admin,`?spaceId=${home.id}`)).status,404);
@@ -62,7 +63,7 @@ try{
  const content=await request(owner,`/content/${file.id}`,'GET',undefined,{range:'bytes=2-4'});assert.equal(content.status,206);assert.equal(await content.text(),'cde');
  const downloadPath=`/content/${file.id}?download=1`;
  assert.equal((await request({cookie:''},downloadPath,'HEAD')).status,401);
- assert.equal((await request(regular,downloadPath,'HEAD')).status,403);
+ assert.equal((await request(regular,downloadPath,'HEAD')).status,404);
  assert.equal((await request(stranger,downloadPath,'HEAD')).status,404);
  const preflight=await request(owner,downloadPath,'HEAD');
  assert.equal(preflight.status,204);assert.equal(await preflight.text(),'');
@@ -136,7 +137,10 @@ const group=v7();await pool.query('insert into membership_group(id,name,code) va
  await api(admin,'/grants','POST',{spaceId:shared.id,groupId:group,access:'read'});
  await transaction(c=>access(c,shared.id,null,{id:owner.id,role:'user'}));
  await assert.rejects(transaction(c=>access(c,shared.id,null,{id:owner.id,role:'user'},true)));
- assert.equal((await request(owner,'/spaces')).status,403);
+ assert.ok((await api(owner,'/spaces')).some((s:{id:string})=>s.id===shared.id));
+ assert.equal((await api(owner,`?spaceId=${shared.id}`)).canWrite,false);
+ assert.equal((await request(owner,`/grants?spaceId=${shared.id}`)).status,403);
+ assert.equal((await request(owner,'/audit')).status,403);
  assert.equal((await request(owner,'','POST',{spaceId:shared.id,name:'Нельзя',directory:true})).status,403);
  const grants=await api(admin,`/grants?spaceId=${shared.id}`);for(const g of grants)await api(admin,`/grants/${g.id}`,'DELETE');
  const corridor=await api(admin,'','POST',{spaceId:shared.id,name:'Путь',directory:true});
@@ -145,7 +149,14 @@ const group=v7();await pool.query('insert into membership_group(id,name,code) va
  await api(admin,'/grants','POST',{spaceId:shared.id,nodeId:allowed.id,groupId:group,access:'read'});
  await transaction(c=>access(c,shared.id,allowed.id,{id:owner.id,role:'user'}));
  await assert.rejects(transaction(c=>access(c,shared.id,hidden.id,{id:owner.id,role:'user'})));
- assert.equal((await request(regular,'/spaces','POST',{name:'Нельзя'})).status,403);
+ const corridorListing=await api(owner,`?spaceId=${shared.id}&parentId=${corridor.id}`);
+ assert.deepEqual(corridorListing.nodes.map((n:{id:string})=>n.id),[allowed.id]);
+ assert.equal((await request(owner,`/${allowed.id}/copy`,'DELETE')).status,403);
+ assert.equal((await request(owner,`/${hidden.id}`)).status,403);
+ await api(admin,'/grants','POST',{spaceId:shared.id,nodeId:allowed.id,groupId:group,access:'write'});
+ const writableListing=await api(owner,`?spaceId=${shared.id}&parentId=${allowed.id}`);
+ assert.equal(writableListing.canWrite,true);
+ await api(owner,'','POST',{spaceId:shared.id,parentId:allowed.id,name:'Моя папка',directory:true});
  await pool.query('update "user" set role=$2 where id=$1',[owner.id,'admin']);
  const sameId=shared.id;
  process.env.STORAGES_JSON=JSON.stringify(definitions.map(d=>d.id===teamConfigId?{...d,name:'Переименовано'}:d));

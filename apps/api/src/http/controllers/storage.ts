@@ -20,7 +20,7 @@ export async function storageRoutes(app:FastifyInstance){
 }
 async function run(request:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply){
   try{
-    const headers=fromNodeHeaders(request.headers),u=await actor(headers);adminOnly(u);
+    const headers=fromNodeHeaders(request.headers),u=await actor(headers);
     if(request.method!=='HEAD')checkOrigin(new Request(new URL(request.url,process.env.APP_URL),{method:request.method,headers}));
     const url=new URL(request.url,process.env.APP_URL),parts=url.pathname.slice('/api/storage'.length).split('/').filter(Boolean);
     const data=request.body instanceof Buffer?JSON.parse(request.body.toString()||'{}'):request.body??{};
@@ -52,6 +52,7 @@ async function run(request:import('fastify').FastifyRequest,reply:import('fastif
     const result=await transaction(async c=>{
       if(parts[0]==='spaces'){
         if(request.method==='PATCH'&&parts.length===2){
+          adminOnly(u);
           const s=await space(c,uuid.parse(parts[1]),u);
           if(s.owner_id)throw new HttpError(400,'Выберите общее хранилище');
           const {personalFolderLabel}=z.object({personalFolderLabel:z.string().trim().min(1).max(80).refine(value=>!/[\x00-\x1f\x7f]/.test(value))}).strict().parse(data);
@@ -83,9 +84,9 @@ async function run(request:import('fastify').FastifyRequest,reply:import('fastif
         await storageForSpace(c,spaceId);
         const chain=await ancestors(c,parentId);let canWrite=false;
         try{await access(c,spaceId,parentId,u,true);canWrite=true;}catch(e){if(!(e instanceof HttpError))throw e;}
-        // Users with a grant only on a descendant may traverse its ancestors.
+        // A folder grant also allows navigation through its ancestors and filtered views at the root.
         try{await access(c,spaceId,parentId,u);}catch(e){
-          if(!(e instanceof HttpError)||e.status!==403||view!=='all')throw e;
+          if(!(e instanceof HttpError)||e.status!==403||(parentId!==null&&view!=='all'))throw e;
           const allowed=(await c.query(`with recursive allowed as(select n.* from storage_node n join storage_grant g on g.node_id=n.id join group_member m on m.group_id=g.group_id where g.space_id=$1 and m.user_id=$2 union select n.* from storage_node n join allowed a on a.parent_id=n.id) select 1 from allowed where id=$3 or $3::uuid is null limit 1`,[spaceId,u.id,parentId])).rows;
           if(!allowed.length)throw e;
         }
@@ -103,7 +104,9 @@ async function run(request:import('fastify').FastifyRequest,reply:import('fastif
         const v=bodySchema.parse(data),n=await createNode(c,u,{...v,mime:guessedMime(v.name),state:v.directory?'ready':'uploading'});return publicNode(n);
       }
       const id=uuid.parse(parts[0]),n=await node(c,id),action=parts[1];
-      await access(c,n.space_id,id,u,!(request.method==='GET'||action==='favorite'||action==='copy'),action==='restore'||action==='purge'||action==='retry');
+      const readOnlyOperation=request.method==='GET'||(request.method==='POST'&&(action==='favorite'||action==='copy'));
+      const trashOperation=request.method==='POST'&&(action==='restore'||action==='purge'||action==='retry');
+      await access(c,n.space_id,id,u,!readOnlyOperation,trashOperation);
       if(request.method==='GET'){await audit(c,u,'details',n);return publicNode((await displayLabels(c,n.space_id,[n]))[0]);}
       if(action==='favorite'&&request.method==='POST'){
         const {favorite}=z.object({favorite:z.boolean()}).parse(data);await c.query('insert into storage_user_node(user_id,node_id,favorite) values($1,$2,$3) on conflict(user_id,node_id) do update set favorite=excluded.favorite',[u.id,id,favorite]);return{ok:true};

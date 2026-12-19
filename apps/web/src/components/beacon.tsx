@@ -136,7 +136,7 @@ export function Beacon(): ReactNode {
     return()=>{active=false;};
   },[me?.id, pathname]);
   const requestedSection = (pathname === "/settings" || pathname.startsWith("/settings/")) ? "profile" : pathname === "/admin" || pathname.startsWith("/admin/") ? "admin" : pathname === "/storage" ? "storage" : (pathname === "/materials" || pathname.startsWith("/materials/")) ? "materials" : (pathname === "/more" || pathname.startsWith("/more/")) ? "more" : pathname === "/home" ? "home" : "chats";
-  const adminOnlySection = requestedSection === "storage" || requestedSection === "home";
+  const adminOnlySection = requestedSection === "home";
   const section = me?.role !== "admin" && adminOnlySection ? "chats" : requestedSection;
   useEffect(() => {
     if(me && me.role!=="admin" && adminOnlySection)void navigate({to:"/",search:{},replace:true});
@@ -1212,7 +1212,7 @@ export function Beacon(): ReactNode {
         ["materials", "Материалы"],
         ["navigator", "Навигатор"],
         ["storage", "Хранилище"],
-      ] as const).filter(([icon]) => me.role === "admin" || icon !== "storage").map(([icon, label]) => (
+      ] as const).map(([icon, label]) => (
         <Button
           key={icon}
           className={`rail-action ${(icon === "storage" && section === "storage") || (icon === "materials" && section === "materials") ? "active" : ""}`}
@@ -1250,7 +1250,7 @@ export function Beacon(): ReactNode {
       {me.role==="admin"&&<Button className={section==="home"?"active":undefined} aria-current={section==="home"?"page":undefined} onClick={()=>setSection("home")}><Icon name="home"/><span>Главная</span></Button>}
       <Button className={section==="materials"?"active":undefined} aria-current={section==="materials"?"page":undefined} onClick={()=>setSection("materials")}><Icon name="materials"/><span>Материалы</span></Button>
       <Button className={section==="chats"?"active":undefined} aria-current={section==="chats"?"page":undefined} onClick={()=>{setSearchOpen(false);setSection("chats");}}><Icon name="chats"/><span>Чаты</span></Button>
-      <Button className={section==="storage"?"active":undefined} aria-current={section==="storage"?"page":undefined} onClick={()=>me.role==="admin"?setSection("storage"):setUpcomingService("Хранилище")}><Icon name="storage"/><span>Хранилище</span></Button>
+      <Button className={section==="storage"?"active":undefined} aria-current={section==="storage"?"page":undefined} onClick={()=>setSection("storage")}><Icon name="storage"/><span>Хранилище</span></Button>
       <Button className={section==="more"||section==="profile"||section==="admin"?"active":undefined} aria-current={section==="more"||section==="profile"||section==="admin"?"page":undefined} onClick={()=>setSection("more")}><MoreHorizontal/><span>Ещё</span></Button>
     </nav>
   );
@@ -1299,7 +1299,7 @@ export function Beacon(): ReactNode {
         <Button type="button" className="secondary-button" onClick={()=>switchSystemProfile()}>Вернуться в личный профиль</Button>
       </div>}
       <Calls key={me.id} userId={me.id} notify={notify}/>
-      {section === "home" ? <div className="home-shell">{nav}<Home key={me.id} name={me.firstName} chats={()=>setSection("chats")} saved={()=>void openSaved()} materials={()=>setSection("materials")} storage={()=>me.role==="admin"?setSection("storage"):setUpcomingService("Хранилище")}/>{mobileNavigation}</div> : section === "more" && pathname === "/more/stickers" ? <div className="more-shell administration-shell personal-stickers-shell">{nav}<main className="more-main"><header className="admin-header"><Button className="icon-button" aria-label="Назад в Ещё" onClick={()=>setSection("more")}><Icon name="back"/></Button><div className="admin-title"><h1>Мои стикеры</h1></div></header><div className="settings-main"><StickerAdmin key="mine" scope="mine" notify={notify}/></div></main>{mobileNavigation}</div> : section === "more" ? <div className="more-shell">{nav}<main className="more-main">
+      {section === "home" ? <div className="home-shell">{nav}<Home key={me.id} name={me.firstName} chats={()=>setSection("chats")} saved={()=>void openSaved()} materials={()=>setSection("materials")} storage={()=>setSection("storage")}/>{mobileNavigation}</div> : section === "more" && pathname === "/more/stickers" ? <div className="more-shell administration-shell personal-stickers-shell">{nav}<main className="more-main"><header className="admin-header"><Button className="icon-button" aria-label="Назад в Ещё" onClick={()=>setSection("more")}><Icon name="back"/></Button><div className="admin-title"><h1>Мои стикеры</h1></div></header><div className="settings-main"><StickerAdmin key="mine" scope="mine" notify={notify}/></div></main>{mobileNavigation}</div> : section === "more" ? <div className="more-shell">{nav}<main className="more-main">
         <header className="more-profile"><Avatar name={me.name} image={me.image}/><h1>{me.name}</h1></header>
         <nav className="more-links" aria-label="Дополнительные разделы">
           <Button onClick={()=>void navigate({to:"/more/stickers",search:{}})}><Icon name="sticker"/><span>Мои стикеры</span><ChevronRight/></Button>

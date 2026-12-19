@@ -37,13 +37,16 @@ try{for(const width of [1440,390,320]){
   assert.equal(body.directory,true);
   if(body.name==='Документы')await route.fulfill({status:409,json:{error:'Такое имя уже существует'}});else await route.fulfill({json:{...folder,id:'019a0000-0000-7000-8000-000000000005',name:body.name}});return;
  }
- const value=p==='/api/v1/me'?me:p==='/api/v1/users'?[me]:p==='/api/push'?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:p==='/api/storage/spaces'?[space]:p==='/api/storage'?{nodes:url.searchParams.has('parentId')?(fileParent===folder.id?[{...file,parent_id:fileParent}]:[]):[folder,...(fileParent===null?[file]:[]),...formatExamples,...Array.from(uploads.values()).filter(item=>item.ready).map(item=>({...file,...item,state:'ready'}))],breadcrumbs:url.searchParams.has('parentId')?[{id:folder.id,name:folder.name}]:[],canWrite:true}:p===`/api/storage/${file.id}`?file:[];
+ const value=p==='/api/v1/me'?{...me,role:'user'}:p==='/api/v1/users'?[me]:p==='/api/push'?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:p==='/api/storage/spaces'?[space]:p==='/api/storage'?{nodes:url.searchParams.has('parentId')?(fileParent===folder.id?[{...file,parent_id:fileParent}]:[]):[folder,...(fileParent===null?[file]:[]),...formatExamples,...Array.from(uploads.values()).filter(item=>item.ready).map(item=>({...file,...item,state:'ready'}))],breadcrumbs:url.searchParams.has('parentId')?[{id:folder.id,name:folder.name}]:[],canWrite:true}:p===`/api/storage/${file.id}`?file:[];
  if(p===`/api/storage/content/${file.id}`){
   if(route.request().method()==='HEAD')return route.fulfill({status:401});
   if(url.searchParams.has('download'))errors.push('Download started after rejected access check');
   await route.fulfill({body:'abcdef'});
  }else await route.fulfill({json:value});});
- await page.goto(`${base}/storage`);await expect(page.getByRole('button',{name:'Добавить хранилище',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Загрузить',exact:true})).toBeEnabled();await expect(page.getByRole('button',{name:'Новая папка',exact:true})).toBeEnabled();
+ await page.goto(base+'/');
+ await page.getByRole('button',{name:'Хранилище',exact:true}).click();
+ await expect(page).toHaveURL(base+'/storage');
+ await expect(page.getByRole('button',{name:'Добавить хранилище',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Загрузить',exact:true})).toBeEnabled();await expect(page.getByRole('button',{name:'Новая папка',exact:true})).toBeEnabled();
  if(width<=780)await page.getByRole('button',{name:'Открыть меню хранилища'}).click();
  await expect(page.locator('.ss-storage-sub')).toHaveText('Свободно 40 ГБ из 100 ГБ');await expect(page.getByRole('meter',{name:'Заполненность хранилища Домашнее'})).toHaveAttribute('aria-valuenow','60');
  await expect(page.getByRole('button',{name:'Права доступа',exact:true})).toHaveCount(0);
@@ -117,6 +120,7 @@ try{for(const width of [1440,390,320]){
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No page overflow');
  await page.screenshot({path:`/tmp/storage-files-${width}.png`});assert.deepEqual(errors,[]);if(width<=780){await page.getByRole('navigation',{name:'Навигация',exact:true}).getByRole('button',{name:'Чаты',exact:true}).click();await expect(page).toHaveURL(base+'/');}const shared={...space,name:'Общее',owner_id:null,personal_folder_label:'Пользователи'};
  let friendlyLabels=false;
+ await context.route('**/api/v1/me',r=>r.fulfill({json:me}));
  let grants:{id:string;group_name:string;access:string;node_id:string|null;node_name?:string}[]=[];
  await context.route('**/api/v1/admin/groups',r=>r.fulfill({json:[{id:me.id,name:'Редакторы'}]}));
  await context.route('**/api/storage**',async route=>{
