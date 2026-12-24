@@ -1,3 +1,4 @@
+import {fileFingerprint,fingerprint} from './fingerprint';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import type {FileHandle} from 'node:fs/promises';
@@ -17,10 +18,9 @@ export async function readyFile(c:PoolClient,id:string,lock=false){
  if(!n||n.directory||(await ancestors(c,id)).some(p=>p.deleted_at||p.state!=='ready'))throw new HttpError(404,'Файл недоступен');
  const storage=await storageForSpace(c,n.space_id);let handle:FileHandle;
  try{handle=await storage.openRead(n.id);}catch{throw new HttpError(404,'Файл недоступен');}
- try{const s=await handle.stat({bigint:true});if(!s.isFile())throw new HttpError(404,'Файл недоступен');return{n,handle,size:Number(s.size),fingerprint:`${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`};}
+ try{const s=await handle.stat({bigint:true});if(!s.isFile())throw new HttpError(404,'Файл недоступен');return{n,handle,mode:storage.mode,size:Number(s.size),fingerprint:fileFingerprint(s)};}
  catch(error){await handle.close();throw error;}
 }
-async function fingerprint(h:FileHandle){const s=await h.stat({bigint:true});return`${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;}
 async function hash(h:FileHandle){const result=createHash('sha256');for await(const bytes of h.createReadStream({start:0,autoClose:false}))result.update(bytes);return result.digest('hex');}
 async function probe(h:FileHandle,n:Node){
  const mime=fileMime(n),kind=fileKind(n),format=({'video/mp4':'mov','audio/mpeg':'mp3','audio/ogg':'ogg','audio/wav':'wav','audio/x-wav':'wav','audio/mp4':'mov','audio/aac':'aac','audio/flac':'flac'} as Record<string,string>)[mime];

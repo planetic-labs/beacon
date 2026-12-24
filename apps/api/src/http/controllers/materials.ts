@@ -1,3 +1,6 @@
+import {videoCache,defaultLimits} from '../../modules/materials/video-cache';
+import {db} from '../../db';
+import {videoCacheSettings} from '../../db/schema';
 import type {FastifyInstance,FastifyReply} from 'fastify';
 import {fromNodeHeaders} from 'better-auth/node';
 import {z} from 'zod';
@@ -8,11 +11,38 @@ import {safeInlineTypes} from '../../modules/storage/validation';
 import {byteRange} from '../../modules/media/range';
 const uuid=z.uuid();
 export async function materialsRoutes(app:FastifyInstance){
+ app.route({method:['GET','PUT'],url:'/api/storage/video-cache',handler:cacheSettings});
  for(const url of ['/api/materials','/api/materials/*'])app.route({method:['GET','HEAD','POST','PUT','DELETE'],url,handler:run});
  for(const resource of ['card','playlist'])app.route({method:['GET','PUT','POST','DELETE'],url:`/api/storage/:fileId/${resource}`,handler:storageRun});
  for(const resource of ['content','cover'])app.route({method:['GET','HEAD'],url:`/api/storage/:fileId/card/${resource}`,handler:storageRun});
  for(const url of ['/api/storage/playlists','/api/storage/playlists/:playlistId'])app.route({method:['GET','POST','PUT','DELETE'],url,handler:virtualRun});
 }
+const limitsSchema = z.object({
+ maxFileGiB: z.number().int().min(0).max(1_000_000),
+ minFreeGiB: z.number().int().min(1).max(1_000_000),
+}).strict();
+const limitColumns = {maxFileGiB: videoCacheSettings.maxFileGiB, minFreeGiB: videoCacheSettings.minFreeGiB};
+
+export async function readCacheLimits() {
+ const [limits] = await db.select(limitColumns).from(videoCacheSettings);
+ return limits ?? defaultLimits;
+}
+
+async function cacheSettings(request:import('fastify').FastifyRequest, reply:FastifyReply) {
+ try {
+  const headers = fromNodeHeaders(request.headers);
+  adminOnly(await actor(headers));
+  if (request.method === 'GET') return reply.send(await readCacheLimits());
+  checkOrigin(new Request(new URL(request.url,process.env.APP_URL),{method:request.method,headers}));
+  const limits = limitsSchema.parse(Buffer.isBuffer(request.body) ? JSON.parse(request.body.toString()) : request.body);
+  await db.insert(videoCacheSettings).values(limits).onConflictDoUpdate({target:videoCacheSettings.id,set:limits});
+  videoCache.configure(limits);
+  return reply.send({ok:true});
+ } catch (error) {
+  return failure(error,reply);
+ }
+}
+
 async function virtualRun(request:import('fastify').FastifyRequest,reply:FastifyReply){
  try{
   const headers=fromNodeHeaders(request.headers),u=await actor(headers);adminOnly(u);checkOrigin(new Request(new URL(request.url,process.env.APP_URL),{method:request.method,headers}));
@@ -53,7 +83,10 @@ async function sendFile(reply:FastifyReply,headers:Headers,id:string,sourceId:st
   reply.header('Content-Disposition',`${inline?'inline':'attachment'}; filename="file"; filename*=UTF-8''${name}`).header('Content-Length',String(range?range.end-range.start+1:file.size));
   if(range)reply.code(206).header('Content-Range',`bytes ${range.start}-${range.end}/${file.size}`);
   if(headers.get('x-beacon-head')==='1')return reply.send();
-  const stream=file.handle.createReadStream({start:range?.start,end:range?.end,autoClose:true});sent=true;return reply.send(stream);
+  const stream=published && !cover && !download && file.mode==='sshfs' && mime.startsWith('video/')
+    ? videoCache.stream(id,revision,file,range)
+    : file.handle.createReadStream({start:range?.start,end:range?.end,autoClose:true});
+  sent=true;return reply.send(stream);
  }finally{if(!sent)await file.handle.close();}
 }
 function failure(error:unknown,reply:FastifyReply){const status=error instanceof HttpError?error.status:error instanceof z.ZodError||error instanceof SyntaxError?400:500;return reply.code(status).header('Cache-Control','no-store').send({error:status===500?'Не удалось выполнить запрос':error instanceof HttpError?error.message:'Проверьте данные карточки'});}

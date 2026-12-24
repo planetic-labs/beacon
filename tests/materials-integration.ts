@@ -20,6 +20,15 @@ async function stableCatalog(){for(let i=0;i<150;i++){const value=await catalog(
 async function generate(name:string,color:string){await exec('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','color=c='+color+':s=320x240:r=12','-t','4','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',path.join(root,'folder',name)],{timeout:20000});}
 const virtuals:string[]=[];
 try{
+ const settings='/api/storage/video-cache';
+ const limits={maxFileGiB:3,minFreeGiB:12};
+ assert.equal((await request('',settings)).statusCode,401);
+ assert.equal((await request(viewerCookie,settings)).statusCode,403);
+ assert.equal((await request(writerCookie,settings,'PUT',limits)).statusCode,403);
+ assert.deepEqual((await request(adminCookie,settings)).json(),{maxFileGiB:10,minFreeGiB:10});
+ assert.equal((await request(adminCookie,settings,'PUT',{...limits,minFreeGiB:-1})).statusCode,400);
+ assert.equal((await request(adminCookie,settings,'PUT',limits)).statusCode,200);
+ assert.deepEqual((await request(adminCookie,settings)).json(),limits);
  await mkdir(path.join(root,'folder','nested'),{recursive:true});await generate('01-video.mp4','blue');
  await exec('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','anullsrc=r=44100:cl=mono','-t','4','-c:a','libmp3lame',path.join(root,'folder','02-audio.mp3')],{timeout:20000});
  await writeFile(path.join(root,'folder','03-document.txt'),'document bytes');await writeFile(path.join(root,'folder','04-image.png'),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD1cAAAAASUVORK5CYII=','base64'));await writeFile(path.join(root,'folder','nested','private.txt'),'nested');await writeFile(path.join(root,'root.txt'),'root document');await writeFile(path.join(root,'folder','05-external.txt'),'discovered without a database row');

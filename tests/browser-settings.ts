@@ -19,7 +19,7 @@ try{
   await context.route("**/socket.io/**",route=>route.abort());
   await context.route("**/api/**",async route=>{
    const path=new URL(route.request().url()).pathname;
-   const value=path==="/api/materials"?{materials:[],playlists:[]}:path==="/api/v1/admin/groups"?(width===1440?[{id:"019a0000-0000-7000-8000-000000000002",name:"Редакторы",code:"editors",members:[me.id]}]:[]):path==="/api/v1/me"?me:path==="/api/v1/users"?[me]:path==="/api/push"?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:[];
+   const value=path==="/api/storage/video-cache"?{maxFileGiB:10,minFreeGiB:10}:path==="/api/materials"?{materials:[],playlists:[]}:path==="/api/v1/admin/groups"?(width===1440?[{id:"019a0000-0000-7000-8000-000000000002",name:"Редакторы",code:"editors",members:[me.id]}]:[]):path==="/api/v1/me"?me:path==="/api/v1/users"?[me]:path==="/api/push"?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:[];
    await route.fulfill({json:value});
   });
   await page.goto(base);await expect(page.getByRole("heading",{name:"Чаты",exact:true})).toBeVisible();
@@ -39,7 +39,6 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   if(width<=780)await page.getByRole("button",{name:"Назад к чатам",exact:true}).click();
   else await page.locator(".nav-rail").getByRole("button",{name:"Чаты",exact:true}).click();
-  if(role === "admin"){
   await navigation.getByRole("button",{name:"Хранилище",exact:true}).click();
   await expect(page).toHaveURL(`${base}/storage`);
   await expect(page.locator(".ss-main").getByRole("heading",{name:"Все файлы",exact:true})).toBeVisible();
@@ -57,10 +56,11 @@ try{
   await page.screenshot({path:`${process.env.SCREENSHOT_DIR??"/tmp"}/beacon-storage-${role}-${width}.png`});
   if(width<=780)await page.getByRole("navigation",{name:"Навигация",exact:true}).getByRole("button",{name:"Чаты",exact:true}).click();
   else await page.locator(".nav-rail").getByRole("button",{name:"Чаты",exact:true}).click();
-  }else{
-   await expect(navigation.getByRole("button",{name:"Материалы",exact:true})).toHaveCount(1);
-   await expect(navigation.getByRole("button",{name:"Хранилище",exact:true})).toHaveCount(width<=780?1:0);
-   for(const path of ["/storage"]){await page.goto(base+path);await expect(page).toHaveURL(base+"/");await expect(page.locator(".ss-main,.mv-main")).toHaveCount(0);}
+  if(role==="user"){
+   await page.goto(base+"/admin/storage");
+   await expect(page.getByText("Этот раздел доступен только администраторам.",{exact:true})).toBeVisible();
+   await expect(page.locator(".storage-admin")).toHaveCount(0);
+   await page.goto(base);
   }
   if(role==="admin"){
    if(width<=780){await navigation.getByRole("button",{name:"Ещё",exact:true}).click();await page.locator(".more-links").getByRole("button",{name:"Администрирование",exact:true}).click();}else await navigation.getByRole("button",{name:"Администрирование",exact:true}).click();

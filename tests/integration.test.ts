@@ -798,6 +798,63 @@ test("closed registration, chat invariants, access control, blocking and OIDC", 
   assert.equal(await inChat(autoChat), false);
   assert.equal(await inChat(manualChat), true);
 
+  // Invite registration uses the existing mail adapter and creates a real login session.
+  const inviteGroup = student.id;
+  await checked("admin/invites/settings", "PATCH", {defaultGroupId: inviteGroup, managerGroupId: warrior.id});
+  const denied = await call("admin/invites", "GET", undefined, two);
+  assert.equal(denied.status, 403);
+  await assign(warrior, true);
+  assert.equal((await call("admin/invites", "GET", undefined, two)).status, 200);
+  assert.equal((await call("admin/invites/settings", "PATCH", {defaultGroupId: warrior.id, managerGroupId: null}, two)).status, 403);
+  const delegated = await call("admin/invites", "POST", {minutes: 10, limit: 1}, two);
+  assert.equal(delegated.status, 200, await delegated.clone().text());
+  const invite = await delegated.json();
+  await assign(warrior, false);
+  assert.equal((await call("admin/invites", "GET", undefined, two)).status, 403);
+  const inviteUrl = `${base}/api/invites/${invite.id}`;
+  const inviteRequest = (body?: object, url = inviteUrl) => http(new Request(url, {
+    method: body ? "POST" : "GET",
+    headers: body ? {"content-type": "application/json", origin: base} : {},
+    body: body ? JSON.stringify(body) : undefined,
+  }));
+  assert.equal((await inviteRequest()).status, 200);
+  const inviteChallenge = v7(), firstEmail = `typo-${v7()}@example.com`, newEmail = `invite-${v7()}@example.com`;
+  const sendInviteCode = async (email: string) => {
+    const response = await inviteRequest({action:"send",email,challenge:inviteChallenge,consents:[true,true,true]});
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.match(sentCode, /^\d{6}$/);
+    return sentCode;
+  };
+  await sendInviteCode(firstEmail);
+  const otp = await sendInviteCode(newEmail);
+  assert.equal((await db.execute(sql`select id from "user" where email in (${firstEmail},${newEmail})`)).rowCount, 0);
+  const wrong = otp === "000000" ? "000001" : "000000";
+  assert.equal((await inviteRequest({action:"verify",challenge:inviteChallenge,otp:wrong})).status, 400);
+  const verify = {action:"verify",challenge:inviteChallenge,otp};
+  const confirmations = await Promise.all([inviteRequest(verify),inviteRequest(verify)]);
+  assert.deepEqual(confirmations.map(response => response.status).sort(),[200,410]);
+  const confirmed = confirmations.find(response => response.ok)!;
+  assert.equal((await confirmed.json()).signedIn, true);
+  const invitedCookie = confirmed.headers.getSetCookie().map(value=>value.split(";")[0]).join("; ");
+  assert.ok(invitedCookie);
+  const invited = await (await call("me","GET",undefined,invitedCookie)).json();
+  assert.equal(invited.email,newEmail);
+  assert.equal(invited.firstName,"");
+  assert.deepEqual(invited.groups,[]);
+  assert.equal((await call("me","PATCH",{firstName:"Новый",lastName:"Участник"},invitedCookie)).status,200);
+  const invitedAfter = await (await call("me","GET",undefined,invitedCookie)).json();
+  assert.deepEqual(invitedAfter.groups.map((group:{id:string})=>group.id),[inviteGroup]);
+  assert.equal((await db.execute(sql`select 1 from chat_member where chat_id=${autoChat} and user_id=${invited.id}`)).rowCount,1);
+  await assign(student,false);
+  assert.equal((await call("me","PATCH",{firstName:"Новый",lastName:"Профиль"},invitedCookie)).status,200);
+  assert.deepEqual((await (await call("me","GET",undefined,invitedCookie)).json()).groups,[]);
+  const unlimited = await checked("admin/invites","POST",{minutes:4320,limit:null});
+  await checked(`admin/invites/${unlimited.id}`,"DELETE");
+  assert.equal((await inviteRequest(undefined,`${base}/api/invites/${unlimited.id}`)).status,410);
+  const expired = await checked("admin/invites","POST",{minutes:1,limit:10});
+  await db.execute(sql`update invite set expires_at=now()-interval '1 second' where id=${expired.id}`);
+  assert.equal((await inviteRequest(undefined,`${base}/api/invites/${expired.id}`)).status,410);
+
   const block = await call(
     `admin/users/${ids[2]}`,
     "PATCH",

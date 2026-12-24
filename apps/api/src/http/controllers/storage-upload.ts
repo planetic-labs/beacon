@@ -6,7 +6,7 @@ import { mkdir, open } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fromNodeHeaders } from "better-auth/node";
-import { actor, adminOnly, checkOrigin, HttpError } from "../../lib/http";
+import { actor, checkOrigin, HttpError } from "../../lib/http";
 import { pool } from "../../db";
 import { access, node, transaction } from "../../modules/storage/service";
 import { enqueue } from "../../modules/storage/jobs";
@@ -58,7 +58,7 @@ export type UploadPolicy={path:string;authenticate:(headers:Headers)=>Promise<{i
 export async function tusRoutes(app:FastifyInstance,options:{policy?:UploadPolicy}={}){
   const policy=options.policy;
   const uploadPath=policy?.path??'/api/storage/uploads';
-  async function identify(headers:Headers){const u=policy?await policy.authenticate(headers):await actor(headers);if(!policy)adminOnly(u);return u;}
+  async function identify(headers:Headers){return policy?policy.authenticate(headers):actor(headers);}
   const store=new MountedFileStore();
   const tus=new Server({path:uploadPath,datastore:store,locker:new UploadLocker(),maxSize:maxUploadSize,relativeLocation:true,disableTerminationForFinishedUploads:true,
     namingFunction:async(req,metadata)=>{

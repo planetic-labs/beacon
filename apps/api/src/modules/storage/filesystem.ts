@@ -12,7 +12,7 @@ const absent=(error:unknown)=>(error as NodeJS.ErrnoException).code==='ENOENT';
 export type DiskEntry={name:string;directory:boolean;size:number;mtime:string};
 // UUIDs remain API identities. Only this adapter resolves them into filesystem paths.
 export class MountedStorage implements FileStorage {
-  constructor(private root:string,private client:PoolClient,private spaceId:string){this.root=path.resolve(root);}
+  constructor(private root:string,private client:PoolClient,private spaceId:string,readonly mode:"local"|"sshfs"="local"){this.root=path.resolve(root);}
   private contained(candidate:string){
     const resolved=path.resolve(candidate);
     const prefix=this.root.endsWith(path.sep)?this.root:this.root+path.sep;

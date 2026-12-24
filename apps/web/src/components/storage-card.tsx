@@ -1,3 +1,5 @@
+import { profileContentUrl } from '../lib/system-profile';
+import { MediaPlayer } from './media-player';
 import {useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {useForm,useFieldArray} from 'react-hook-form';
@@ -32,7 +34,19 @@ export function FolderPlaylist({file,close}:{file:FileNode;close:()=>void}){
  return <Dialog title="Папка как плейлист" close={close}><div className="material-section-title"><ListVideo size={22}/><h3>{file.display_name??file.name}</h3></div><p className="material-hint">Все готовые файлы непосредственно в этой папке появятся в «Материалах» для участников. Список будет обновляться автоматически, порядок — по имени файла. Вложенные папки не включаются.</p>{query.error&&<p role="alert">{query.error.message}</p>}{mutation.error&&<p role="alert">{mutation.error.message}</p>}<Button className="primary-button" disabled={query.isPending||!!query.error||mutation.isPending} onClick={()=>void mutation.mutateAsync(()=>storageApi(`/${file.id}/playlist`,'PUT',{enabled:!query.data?.enabled})).then(close).catch(()=>{})}>{query.data?.enabled?'Скрыть плейлист':'Показывать как плейлист'}</Button></Dialog>;
 }
 export function StorageCardPreview({file}:{file:FileNode}){
- const query=useFileCard(file.id),[seek,setSeek]=useState<{seconds:number;key:number}>();
- if(!query.data)return <p role={query.error?'alert':'status'}>{query.error?.message??'Загружаем файл…'}</p>;
- return <><FileContent file={query.data} storage seek={seek}/>{!!query.data.chapters.length&&<section className="material-chapters"><h3>Оглавление</h3>{query.data.chapters.map(ch=><Button key={ch.seconds} onClick={()=>setSeek({seconds:ch.seconds,key:Date.now()})}><time>{materialTime(ch.seconds)}</time>{ch.title}</Button>)}</section>}</>;
+ const {data:card}=useFileCard(file.id);
+ const [seek,setSeek]=useState<{seconds:number;key:number}>();
+ const readyCard=card?.available&&!card.checking&&!card.needsReview?card:undefined;
+ return <>
+  <MediaPlayer
+    src={profileContentUrl(`/api/storage/content/${file.id}`)}
+    kind={file.mime.startsWith('audio/')?'audio':'video'}
+    nativeVideo
+    className="ss-original-player"
+    title={file.name}
+    poster={readyCard?.coverId?profileContentUrl(`/api/storage/${file.id}/card/cover`):undefined}
+    seek={seek}
+  />
+  {!!readyCard?.chapters.length&&<section className="material-chapters"><h3>Оглавление</h3>{readyCard.chapters.map(ch=><Button key={ch.seconds} onClick={()=>setSeek({seconds:ch.seconds,key:Date.now()})}><time>{materialTime(ch.seconds)}</time>{ch.title}</Button>)}</section>}
+ </>;
 }
