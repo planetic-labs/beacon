@@ -37,7 +37,7 @@ async function cacheSettings(request:import('fastify').FastifyRequest, reply:Fas
   const limits = limitsSchema.parse(Buffer.isBuffer(request.body) ? JSON.parse(request.body.toString()) : request.body);
   await db.insert(videoCacheSettings).values(limits).onConflictDoUpdate({target:videoCacheSettings.id,set:limits});
   videoCache.configure(limits);
-  return reply.send(limits);
+  return reply.send({ok:true});
  } catch (error) {
   return failure(error,reply);
  }
