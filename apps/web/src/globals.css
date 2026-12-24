@@ -1069,3 +1069,67 @@ html, body { background:var(--system-background,#f7f8fb); }
   color: var(--text, CanvasText);
   box-shadow: 0 2px 12px #0002;
 }
+
+.invite-card.auth-card {
+  width: min(100%, 440px);
+  padding: clamp(18px, 5vw, 32px);
+}
+.invite-card h1 {
+  margin: 0 0 22px;
+  font-size: clamp(21px, 4.5vw, 27px);
+  line-height: 1.15;
+}
+.invite-form {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.invite-form > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.invite-consents {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.invite-consents legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.invite-document-list {
+  border-radius: 16px;
+  background: #f5f6fa;
+  padding: 0 12px;
+}
+.invite-consent {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 11px 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.invite-consent + .invite-consent { border-top: 1px solid var(--line); }
+.invite-consent input[type="checkbox"] {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--navy-950);
+  cursor: pointer;
+}
+.invite-consent label { display: block; cursor: pointer; }
+.invite-consent a,
+.invite-sign-in {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: .18em;
+}
+.invite-consent a { display: inline-block; margin-top: 3px; font-size: 13px; }
+.invite-sign-in { display: block; margin-top: 16px; text-align: center; font-size: 14px; }

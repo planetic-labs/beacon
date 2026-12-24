@@ -200,3 +200,22 @@
 .ss-aria-actions [role="menuitem"][data-focused] { background:#eef0fb; }
 .ss-playlist-label{display:flex;justify-content:space-between;align-items:center;padding-right:14px;}
 .ss-nav small{display:block;margin-top:4px;color:var(--muted);font-size:10px;font-weight:400;}
+
+.ss-preview .ss-original-player.is-video {
+  border-radius: 0;
+  background: transparent;
+}
+.ss-preview .ss-original-player.is-video video {
+  width: 100%;
+  height: auto;
+  max-height: 65dvh;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  box-sizing: border-box;
+  border-radius: 0;
+  margin: 0;
+}
+.ss-preview .ss-original-player.is-video .media-loading {
+  box-sizing: border-box;
+  max-height: 65dvh;
+}

@@ -1,5 +1,6 @@
 import type { Mention } from "./chat-features";
 export type User = {
+  canManageInvites?: boolean;
   groups?: { id: string; name: string; code: string }[];
   id: string;
   name: string;

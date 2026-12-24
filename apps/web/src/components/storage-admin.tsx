@@ -11,8 +11,56 @@ type Grant={id:string;group_name:string;access:string;node_id:string|null;node_n
 export function StorageAdmin(){
  const query=useStorageSpaces(),spaces=query.data?.filter(s=>!s.owner_id)??[];
  const [chosen,setChosen]=useState(''),space=spaces.find(s=>s.id===chosen)??spaces[0];
- return <div className="settings-card storage-admin"><h2>Настройки хранилищ</h2><p>Права доступа групп к хранилищам и папкам. Права наследуются вложенными папками.</p>{query.error&&<p role="alert">{query.error.message}</p>}{query.isPending?<p role="status">Загружаем хранилища…</p>:space?<><div className="field"><label htmlFor="storage-admin-space">Хранилище</label><select id="storage-admin-space" value={space.id} onChange={e=>setChosen(e.target.value)}>{spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div><StorageLabelSettings key={space.id} space={space}/><StoragePermissions key={space.id} spaceId={space.id}/></>:!query.error&&<p>Общие хранилища не настроены.</p>}<p className="field-note">Персональные хранилища принадлежат пользователям. Доступ к разделу хранилищ пока открыт только администраторам.</p></div>;
+ return <div className="settings-card storage-admin"><h2>Настройки хранилищ</h2><p>Права доступа групп к хранилищам и папкам. Права наследуются вложенными папками.</p>{query.error&&<p role="alert">{query.error.message}</p>}{query.isPending?<p role="status">Загружаем хранилища…</p>:space?<><div className="field"><label htmlFor="storage-admin-space">Хранилище</label><select id="storage-admin-space" value={space.id} onChange={e=>setChosen(e.target.value)}>{spaces.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div><StorageLabelSettings key={space.id} space={space}/><StoragePermissions key={space.id} spaceId={space.id}/></>:!query.error&&<p>Общие хранилища не настроены.</p>}<p className="field-note">Персональные хранилища принадлежат пользователям. Доступ к разделу хранилищ пока открыт только администраторам.</p><VideoCacheSettings/></div>;
 }
+type CacheLimits = { maxFileGiB: number; minFreeGiB: number };
+
+function VideoCacheSettings() {
+  const query = useQuery({
+    queryKey: [...storageKey(), 'video-cache'],
+    queryFn: ({signal}) => storageApi<CacheLimits>('/video-cache', 'GET', undefined, signal),
+  });
+  return <section>
+    <h3>Кэш видео в Материалах</h3>
+    {query.error && <p role="alert">{query.error.message}</p>}
+    {query.isPending && <p role="status">Загружаем настройки кэша…</p>}
+    {query.data && <CacheLimitsForm limits={query.data}/>}
+  </section>;
+}
+
+function CacheLimitsForm({limits}: {limits: CacheLimits}) {
+  const form = useForm<CacheLimits>({defaultValues: limits});
+  const mutation = useStorageMutation();
+  const [saved, setSaved] = useState(false);
+  return <Form className="storage-admin-label"
+    onSubmit={form.handleSubmit(async values => {
+      setSaved(false);
+      try {
+        await mutation.mutateAsync(() => storageApi('/video-cache', 'PUT', values));
+        form.reset(values);
+        setSaved(true);
+      } catch { /* The mutation displays the error below. */ }
+    })}>
+    <p className="field-note">Общие настройки для видео с SSHFS. Большие файлы воспроизводятся напрямую. Укажите 0, чтобы отключить кэширование.</p>
+    <div className="field">
+      <label htmlFor="cache-file-limit">Максимальный размер одного видео, ГиБ</label>
+      <input id="cache-file-limit" type="number" min={0} max={1000000} step={1} required
+        disabled={mutation.isPending} {...form.register('maxFileGiB', {valueAsNumber:true})}/>
+    </div>
+    <div className="field">
+      <label htmlFor="cache-free-limit">Минимум свободного места на диске, ГиБ</label>
+      <input id="cache-free-limit" type="number" min={1} max={1000000} step={1} required
+        disabled={mutation.isPending} {...form.register('minFreeGiB', {valueAsNumber:true})}/>
+    </div>
+    <p className="field-note">При нехватке места Beacon удаляет давно не просматривавшиеся копии, пока свободного места не станет на 5 ГиБ больше указанного минимума.</p>
+    {mutation.error && <p role="alert">{mutation.error.message}</p>}
+    {saved && !form.formState.isDirty && <p role="status">Настройки кэша сохранены</p>}
+    <Button className="secondary-button" type="submit" disabled={mutation.isPending || !form.formState.isDirty}>
+      Сохранить настройки кэша
+    </Button>
+  </Form>;
+}
+
 function StoragePermissions({spaceId}:{spaceId:string}){
  const [parentId,setParentId]=useState<string|null>(null),[notice,setNotice]=useState('');
  const listing=useStorageListing(spaceId,parentId),mutation=useStorageMutation();

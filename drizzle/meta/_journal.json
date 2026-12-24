@@ -225,6 +225,20 @@
       "when": 1796244390325,
       "tag": "0031_equal_meggan",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797698193558,
+      "tag": "0032_registration_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798106273436,
+      "tag": "0033_video_cache_settings",
+      "breakpoints": true
     }
   ]
 }

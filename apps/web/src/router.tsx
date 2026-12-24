@@ -1,3 +1,4 @@
+import { InviteRegistration, RegistrationDocument } from "./components/invites";
 import { createRootRoute, createRoute, createRouter, Outlet, Link, redirect } from "@tanstack/react-router";
 import { Beacon } from "./components/beacon";
 import Consent from "./consent";
@@ -39,8 +40,21 @@ const adminSystemProfiles = createRoute({ getParentRoute: () => app, path: "/adm
 const adminStorage = createRoute({ getParentRoute: () => app, path: "/admin/storage" });
 const adminChats = createRoute({ getParentRoute: () => app, path: "/admin/chats" });
 const consent = createRoute({ getParentRoute: () => root, path: "/consent", component: Consent });
+const adminInvites = createRoute({ getParentRoute: () => app, path: "/admin/invites" });
+const invite = createRoute({ getParentRoute: () => root, path: "/invite/$inviteId", component: InvitePage });
+function InvitePage() {
+  const { inviteId } = invite.useParams();
+  return <InviteRegistration key={inviteId} id={inviteId} />;
+}
+const registrationDocument = createRoute({
+  getParentRoute: () => root, path: "/legal/$documentId", component: RegistrationDocumentPage,
+});
+function RegistrationDocumentPage() {
+  const { documentId } = registrationDocument.useParams();
+  return <RegistrationDocument id={documentId} />;
+}
 export const router = createRouter({
-  routeTree: root.addChildren([app.addChildren([index, chat, materials, material, storage, more, myStickers, home, people, profile, settings, settingsProfile, settingsSecurity, settingsNotifications, settingsStickers, settingsFolders, settingsData, settingsAbout, admin, adminStickers, adminUsers, adminSystemProfiles, adminGroups, adminChats, adminStorage]), consent]),
+  routeTree: root.addChildren([app.addChildren([index, chat, materials, material, storage, more, myStickers, home, people, profile, settings, settingsProfile, settingsSecurity, settingsNotifications, settingsStickers, settingsFolders, settingsData, settingsAbout, admin, adminStickers, adminUsers, adminSystemProfiles, adminGroups, adminChats, adminStorage, adminInvites]), consent, invite, registrationDocument]),
   defaultPreload: "intent",
 });
 declare module "@tanstack/react-router" {

@@ -13,6 +13,7 @@ export type MediaPlayerProps = {
   title: string;
   kind?: "video" | "audio";
   className?: string;
+  nativeVideo?: boolean;
   poster?: string;
   pauseWhenHidden?: boolean;
   startAt?: number;

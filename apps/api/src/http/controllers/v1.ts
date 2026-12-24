@@ -1,3 +1,4 @@
+import { canManageInvites, finishInviteOnboarding, manageInvites } from "@api/modules/auth/invites";
 import { autoGroupsFor, reconcileAutoGroups, saveAutoGroups } from "@api/modules/chat/auto-groups";
 import {callState,startCall,callAction} from "@api/modules/calls/service";
 import {applyChatSelection} from "@api/modules/chat/selection";
@@ -57,6 +58,7 @@ async function handler(
       if (method === "GET")
         return ok({
           ...u,
+          canManageInvites: await canManageInvites(u),
           groups: await rows(
             sql`select g.id,g.name,g.code from membership_group g join group_member gm on gm.group_id=g.id where gm.user_id=${u.id} order by g.name`,
           ),
@@ -64,7 +66,12 @@ async function handler(
       if (method === "PATCH") {
         const n = names.parse(data);
         await db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(917340)`);
           await writable(tx, u);
+          const [current] = await rows<{invite_onboarding_pending: boolean}>(
+            sql`select invite_onboarding_pending from "user" where id=${u.id}`, tx,
+          );
+          if (current.invite_onboarding_pending) await finishInviteOnboarding(tx, u.id);
           await tx.execute(
             sql`update "user" set first_name=${n.firstName},last_name=${n.lastName},name=${n.firstName + " " + n.lastName},updated_at=now() where id=${u.id}`,
           );
@@ -74,6 +81,8 @@ async function handler(
     }
     if (!u.firstName || !u.lastName)
       throw new HttpError(409, "Заполните имя и фамилию");
+    if (p[0] === "admin" && p[1] === "invites")
+      return ok(await manageInvites(u, method, p.slice(2), data));
     if(p[0]==='calls'){
       const clientId=uuid.parse(request.headers.get('X-Beacon-Call-Client'));
       if(p.length===1&&method==='GET')return ok(await callState(u,clientId));

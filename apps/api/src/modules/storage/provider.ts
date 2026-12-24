@@ -9,7 +9,8 @@ export const filesRoot=()=>process.env.STORAGE_ROOT??path.join(process.env.MEDIA
 export async function storageForSpace(client:PoolClient,spaceId:string){
   const {rows:[space]}=await client.query('select id,owner_id,provider from storage_space where id=$1',[spaceId]);
   if(!space)throw new HttpError(404,'Хранилище не найдено');
-  return new MountedStorage(await rootForSpace(space),client,spaceId);
+  const {root,mode}=await rootForSpace(space);
+  return new MountedStorage(root,client,spaceId,mode);
 }
 type SpaceDescriptor={owner_id:string|null;provider:string};
 async function rootForSpace(space:SpaceDescriptor){
@@ -38,7 +39,7 @@ async function rootForSpace(space:SpaceDescriptor){
       catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;await mkdir(current);}
     }
   }
-  return root;
+  return {root,mode:config.mode};
 }
 
 async function readCapacity(space:SpaceDescriptor):Promise<{online:boolean;free:number|null;total:number|null}>{

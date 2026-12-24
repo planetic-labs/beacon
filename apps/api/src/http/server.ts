@@ -1,3 +1,4 @@
+import { registerInvite } from "../modules/auth/invites";
 import { actor, checkOrigin, HttpError, systemProfileHeader } from "../lib/http";
 import { db } from "../db";
 import { systemProfileAudit } from "../db/schema";
@@ -70,6 +71,7 @@ export async function createApp(options: { dev?: boolean; serveWeb?: boolean } =
   app.addHook("onSend", async (request, reply) => {
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("X-Robots-Tag", "noindex, nofollow, noarchive");
+    if (request.url.startsWith("/invite/")) reply.header("Referrer-Policy", "no-referrer");
     if (!request.url.startsWith("/assets/")) reply.header("Cache-Control", "no-store");
   });
   await apiDocumentation(app);
@@ -95,6 +97,10 @@ export async function createApp(options: { dev?: boolean; serveWeb?: boolean } =
       return reply.send(response.body ? Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>) : null);
     };
   }
+  app.route({
+    method: ["GET", "POST"], url: "/api/invites/:id", bodyLimit: 4096,
+    handler: (request, reply) => bridge(input => registerInvite(input, request.ip))(request, reply),
+  });
   app.get("/api/health", bridge(() => health()));
   for (const [method, handler] of [["GET", authGet], ["POST", authPost]] as const)
     app.route({ method, url: "/api/auth/*", handler: bridge(handler) });

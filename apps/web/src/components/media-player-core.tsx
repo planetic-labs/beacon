@@ -5,7 +5,7 @@ import "@videojs/react/video/skin.css";
 import "@videojs/react/audio/skin.css";
 import { usePlaybackPolicy, type MediaPlayerProps, type PlaybackEvent } from "./media-player";
 
-export default function MediaPlayerCore({ src, title, kind = "video", poster, pauseWhenHidden = false, startAt, seek, hideDownload=false, onPlaybackEvent }: MediaPlayerProps) {
+export default function MediaPlayerCore({ src, title, kind = "video", poster, pauseWhenHidden = false, startAt, seek, hideDownload=false, nativeVideo=false, onPlaybackEvent }: MediaPlayerProps) {
   const [failed,setFailed]=useState(false);
   const play=usePlaybackPolicy(pauseWhenHidden);
   const element=useRef<HTMLMediaElement|null>(null),started=useRef(false),desired=useRef(startAt??0),cleanup=useRef<()=>void>(()=>{});
@@ -27,6 +27,7 @@ export default function MediaPlayerCore({ src, title, kind = "video", poster, pa
   const attributes={src,'aria-label':title,preload:startAt!==undefined?'metadata' as const:'none' as const,controlsList:hideDownload?'nodownload':undefined,mediaRef:bind};
   return <>
     {kind === "audio" ? <AudioPlayer key={src}><AudioSkin><Audio {...attributes} /></AudioSkin></AudioPlayer>
+      : nativeVideo ? <video src={src} aria-label={title} preload="metadata" poster={poster} controls playsInline ref={bind}/>
       : <VideoPlayer key={src}><VideoSkin style={{ width: "100%", aspectRatio: "16 / 9" }}><Video {...attributes} poster={poster} playsInline /></VideoSkin></VideoPlayer>}
     {failed&&<p className="media-error" role="alert">{hideDownload?'Не удалось воспроизвести видео. Проверьте соединение или повторите попытку.':'Не удалось воспроизвести файл. Проверьте соединение или скачайте его для просмотра.'}</p>}
   </>;

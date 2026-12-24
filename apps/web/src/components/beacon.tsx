@@ -1,3 +1,4 @@
+import { InviteAdmin } from "./invites";
 import { profileFetch, profileStorageKey, switchSystemProfile, systemProfileId, systemProfileOperator } from "../lib/system-profile";
 import {ChatInfo} from "./chat-info";
 import {Calls,startPersonalCall} from "./calls";
@@ -136,6 +137,7 @@ export function Beacon(): ReactNode {
     return()=>{active=false;};
   },[me?.id, pathname]);
   const requestedSection = (pathname === "/settings" || pathname.startsWith("/settings/")) ? "profile" : pathname === "/admin" || pathname.startsWith("/admin/") ? "admin" : pathname === "/storage" ? "storage" : (pathname === "/materials" || pathname.startsWith("/materials/")) ? "materials" : (pathname === "/more" || pathname.startsWith("/more/")) ? "more" : pathname === "/home" ? "home" : "chats";
+  const delegatedInvites = pathname === "/admin/invites" && !!me?.canManageInvites;
   const adminOnlySection = requestedSection === "home";
   const section = me?.role !== "admin" && adminOnlySection ? "chats" : requestedSection;
   useEffect(() => {
@@ -143,6 +145,7 @@ export function Beacon(): ReactNode {
   },[me?.role,adminOnlySection,navigate]);
   const adminSections = [
     { path: "/admin/users", title: "Пользователи", icon: "profile" },
+    { path: "/admin/invites", title: "Приглашения", icon: "users" },
     { path: "/admin/stickers", title: "Стикеры", icon: "sticker" },
     { path: "/admin/system-profiles", title: "Системные профили", icon: "profile" },
     { path: "/admin/groups", title: "Группы пользователей", icon: "users" },
@@ -1306,6 +1309,7 @@ export function Beacon(): ReactNode {
           {availableProfiles.filter(profile=>profile.id!==me.id).map(profile=><Button type="button" key={profile.id}
             onClick={()=>switchSystemProfile(profile.id, systemProfileOperator ?? me.id)}><Icon name="profile"/><span>Перейти в профиль «{profile.name}»</span><ChevronRight/></Button>)}
           <Button onClick={()=>setSection("profile")}><Icon name="settings"/><span>Настройки</span><ChevronRight/></Button>
+          {me.role!=="admin"&&me.canManageInvites&&<Button onClick={()=>void navigate({to:"/admin/invites",search:{}})}><Icon name="users"/><span>Приглашения</span><ChevronRight/></Button>}
           {me.role==="admin"&&<Button onClick={()=>setSection("admin")}><ShieldCheck/><span>Администрирование</span><ChevronRight/></Button>}
         </nav>
       </main>{mobileNavigation}</div> : section === "materials" ? <div className="materials-shell">{nav}<Materials key={me.id} admin={me.role==="admin"} back={() => setSection("chats")} />{mobileNavigation}</div> : section === "storage" ? <div className="storage-shell">{nav}<Storage key={me.id}/>{mobileNavigation}</div> : section === "chats" ? (
@@ -1679,7 +1683,7 @@ export function Beacon(): ReactNode {
           <main className="settings">
             <header className="admin-header">
               <Button type="button" className="icon-button admin-mobile-back"
-                onClick={() => setSection(section === "profile" ? "profile" : "admin")}
+                onClick={() => setSection(section === "profile" ? "profile" : me.role === "admin" ? "admin" : "more")}
                 aria-label="Назад к разделам"><Icon name="back" /></Button>
               <div className="admin-title"><h1>{activeSectionPage.title}</h1></div>
             </header>
@@ -1717,7 +1721,8 @@ export function Beacon(): ReactNode {
                     Выйти из аккаунта
                   </Button>}
                 </>
-              ) : me.role !== "admin" ? <p>Этот раздел доступен только администраторам.</p>
+              ) : adminPage.path === "/admin/invites" && (me.role === "admin" || delegatedInvites) ? <InviteAdmin admin={me.role === "admin"} notify={notify}/>
+              : me.role !== "admin" ? <p>Этот раздел доступен только администраторам.</p>
               : adminPage.path === "/admin/system-profiles" ? <SystemProfiles users={users} notify={notify}/>
               : adminPage.path === "/admin/storage" ? <StorageAdmin key={me.id}/>
               : adminPage.path === "/admin/stickers" ? <StickerAdmin key="all" scope="all" notify={notify} />

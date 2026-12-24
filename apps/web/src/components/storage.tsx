@@ -5,7 +5,7 @@ import { OverlayDialog } from "./ui";
 import { Button } from "./app-button";
 import { useEffect, useRef, useState, type ReactNode, type DragEvent } from "react";
 import { Clock3, Folder, FolderPlus, HardDrive, Menu, Search, Star, Trash2, Upload, X, MoreHorizontal, ChevronRight, Pause, Play, Download, RefreshCw, ChevronDown, CheckCheck } from "lucide-react";
-import { storageApi, fileLabel, uploadFile, type Space, type FileNode, type Transfer } from "./storage-api";
+import { storageApi, fileLabel, uploadFile, StorageError, type Space, type FileNode, type Transfer } from "./storage-api";
 import "../storage.css";
 import { StorageFileIcon } from "./storage-file-icon";
 import {useQueryClient,useQuery} from '@tanstack/react-query';
@@ -100,6 +100,12 @@ export function Storage(){
   const transfersRef=useRef<Transfer[]>([]);
   function open(n:FileNode){if(n.directory){setParentId(n.id);setView('all');setSearch('');}else if(n.state==='ready'){setPreview(n);}}
   async function action(n:FileNode,kind:string){
+    if(kind==='download'){
+      setError('');
+      try{await downloadOriginal(n.id);}
+      catch(error){setError((error as Error).message);}
+      return;
+    }
     if(kind==='card'){setCardEditor(n);return;}
     if(kind==='playlist'){setFolderPlaylist(n);return;}
     if(['rename','trash','purge'].includes(kind)){setFileAction({node:n,kind});return;}
@@ -145,7 +151,7 @@ export function Storage(){
         {visible.map(n=><div className={`ss-file-row ${dropTarget===n.id?'ss-drop-target':''} ${draggedId===n.id?'ss-drag-source':''}`} key={n.id} onDragOver={n.directory&&n.state==='ready'?e=>dragOverFolder(e,n.id):undefined} onDragLeave={n.directory?e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setDropTarget(null);}:undefined} onDrop={n.directory&&n.state==='ready'?e=>void dropOnFolder(e,n.id):undefined}>
           <Button className="ss-file-name" draggable={canWrite&&view==='all'&&!moving&&n.state==='ready'} onDragStart={e=>startDrag(e,n)} onDragEnd={clearDrag} onClick={()=>open(n)} disabled={n.state!=='ready'||view==='trash'}><StorageFileIcon file={n}/><span title={fileLabel(n)}>{fileLabel(n)}<small>{n.state==='uploading'?'Ожидает загрузки':n.state==='processing'?'Обработка…':n.state==='copying'?'Копирование…':n.state==='error'?'Ошибка обработки':''}</small></span></Button>
           <span className="ss-file-date">{new Date(n.updated_at).toLocaleDateString()}</span><span className="ss-file-size">{n.directory?'—':size(n.size)}</span>
-          <div className="ss-row-actions"><Button aria-label={n.favorite?'Убрать из избранного':'В избранное'} className={`ss-icon-button ${n.favorite?'ss-starred':''}`} onClick={()=>void perform(()=>storageApi(`/${n.id}/favorite`,'POST',{favorite:!n.favorite}))}><Star size={16}/></Button><ActionMenu label={`Действия: ${fileLabel(n)}`} icon={<MoreHorizontal size={18}/>} triggerClassName="ss-icon-button" className="ss-aria-actions" items={(n.state==='error'?[['retry','Повторить операцию'],[view==='trash'?'purge':'trash',view==='trash'?'Удалить навсегда':'В корзину']]:view==='trash'?[['restore','Восстановить'],['purge','Удалить навсегда']]:[...(n.directory?[['playlist','Папка как плейлист']]:[['card','Карточка файла']]),['details','Сведения'],['rename','Переименовать'],['move','Переместить'],['copy','Копировать'],['trash','В корзину']]).map(([id,label])=>({id,label,action:()=>void action(n,id)}))}/></div>
+          <div className="ss-row-actions"><Button aria-label={n.favorite?'Убрать из избранного':'В избранное'} className={`ss-icon-button ${n.favorite?'ss-starred':''}`} onClick={()=>void perform(()=>storageApi(`/${n.id}/favorite`,'POST',{favorite:!n.favorite}))}><Star size={16}/></Button><ActionMenu label={`Действия: ${fileLabel(n)}`} icon={<MoreHorizontal size={18}/>} triggerClassName="ss-icon-button" className="ss-aria-actions" items={(n.state==='error'?[['retry','Повторить операцию'],[view==='trash'?'purge':'trash',view==='trash'?'Удалить навсегда':'В корзину']]:view==='trash'?[['restore','Восстановить'],['purge','Удалить навсегда']]:[...(n.directory?[['playlist','Папка как плейлист']]:[...(n.state==='ready'?[['download','Скачать']]:[]),['card','Карточка файла']]),['details','Сведения'],['rename','Переименовать'],['move','Переместить'],['copy','Копировать'],['trash','В корзину']]).map(([id,label])=>({id,label,action:()=>void action(n,id)}))}/></div>
         </div>)}
         {!visible.length&&<div className="ss-empty"><Folder size={42}/><h2>{loading?'Загружаем файлы…':!spaces.length?'Нет подключённых хранилищ':search?'Ничего не найдено':view==='trash'?'Корзина пуста':view==='favorites'?'Пока нет избранных файлов':view==='recent'?'Пока нет недавних файлов':'В этой папке пока пусто'}</h2></div>}
       {nextOffset!==null&&<Button className="ss-soft-button" onClick={()=>void loadMore()}>Показать ещё</Button>}</section>
@@ -162,38 +168,36 @@ export function Storage(){
     {destination&&<Destination spaceId={spaceId} node={destination.node} copy={destination.copy} close={()=>setDestination(null)} done={()=>setDestination(null)}/>}
   </>;
 }
-function DownloadOriginal({url}:{url:string}){
+async function downloadOriginal(fileId:string){
+  const url=`/api/storage/content/${fileId}?download=1`;
+  let response:Response;
+  try{
+    response=await profileFetch(url,{method:'HEAD',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)});
+  }catch{
+    throw new StorageError('Не удалось проверить доступ к файлу. Попробуйте ещё раз.',0);
+  }
+  if(response.status===401)throw new StorageError('Сессия недействительна. Войдите снова, чтобы скачать файл.',401);
+  if(!response.ok)throw new StorageError(response.status===403?'У вас нет доступа к этому файлу.':'Файл сейчас недоступен для скачивания. Попробуйте ещё раз.',response.status);
+  window.location.assign(profileContentUrl(url));
+}
+function DownloadOriginal({fileId}:{fileId:string}){
   const [checking,setChecking]=useState(false);
-  const [error,setError]=useState('');
-  const [needsLogin,setNeedsLogin]=useState(false);
+  const [error,setError]=useState<StorageError|null>(null);
   async function download(){
     setChecking(true);
-    setError('');
-    setNeedsLogin(false);
-    try{
-      const response=await profileFetch(url,{method:'HEAD',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if(response.status===401){
-        setNeedsLogin(true);
-        setError('Сессия недействительна. Войдите снова, чтобы скачать файл.');
-        return;
-      }
-      if(!response.ok){
-        setError(response.status===403?'У вас нет доступа к этому файлу.':'Файл сейчас недоступен для скачивания. Попробуйте ещё раз.');
-        return;
-      }
-      window.location.assign(profileContentUrl(url));
-    }catch{
-      setError('Не удалось проверить доступ к файлу. Попробуйте ещё раз.');
-    }finally{setChecking(false);}
+    setError(null);
+    try{await downloadOriginal(fileId);}
+    catch(error){setError(error as StorageError);}
+    finally{setChecking(false);}
   }
   return <><Button type="button" className="ss-soft-button" disabled={checking} onClick={()=>void download()}><Download size={17}/>{checking?'Проверяем доступ…':'Скачать оригинал'}</Button>
-    {error&&<p role="alert">{error}</p>}
-    {needsLogin&&<Button type="button" className="ss-soft-button" onClick={()=>window.dispatchEvent(new Event('beacon:unauthorized'))}>Войти снова</Button>}</>;
+    {error&&<p role="alert">{error.message}</p>}
+    {error?.status===401&&<Button type="button" className="ss-soft-button" onClick={()=>window.dispatchEvent(new Event('beacon:unauthorized'))}>Войти снова</Button>}</>;
 }
 function Preview({file,close}:{file:FileNode;close:()=>void}){
   const url=`/api/storage/content/${file.id}`;
   const textQuery=useQuery({queryKey:[...storageKey(),'text',file.id],enabled:file.mime==='text/plain',queryFn:async({signal})=>{const r=await profileFetch(url,{headers:{Range:'bytes=0-1048575'},signal});if(!r.ok)throw new Error('Не удалось загрузить текст');return r.text();}}),text=textQuery.error?'Не удалось загрузить текст':textQuery.data??'';
-  return <OverlayDialog backdropClassName="ss-modal-backdrop" className="ss-modal ss-preview" title={file.name} close={close}><Button className="ss-modal-close" aria-label="Закрыть просмотр" onClick={close}><X/></Button><h2>{file.name}</h2>{file.mime.startsWith('image/')?<img src={profileContentUrl(url)} alt={file.name}/>:(file.mime.startsWith('video/')||file.mime.startsWith('audio/'))?<StorageCardPreview file={file}/>:file.mime==='application/pdf'?<iframe title={file.name} src={profileContentUrl(url)}/>:file.mime==='text/plain'?<pre>{text}</pre>:<p>Предпросмотр этого формата недоступен.</p>}<DownloadOriginal url={`${url}?download=1`}/></OverlayDialog>;
+  return <OverlayDialog backdropClassName="ss-modal-backdrop" className="ss-modal ss-preview" title={file.name} close={close}><Button className="ss-modal-close" aria-label="Закрыть просмотр" onClick={close}><X/></Button><h2>{file.name}</h2>{file.mime.startsWith('image/')?<img src={profileContentUrl(url)} alt={file.name}/>:(file.mime.startsWith('video/')||file.mime.startsWith('audio/'))?<StorageCardPreview file={file}/>:file.mime==='application/pdf'?<iframe title={file.name} src={profileContentUrl(url)}/>:file.mime==='text/plain'?<pre>{text}</pre>:<p>Предпросмотр этого формата недоступен.</p>}<DownloadOriginal fileId={file.id}/></OverlayDialog>;
 }
 function FileDetails({file,close}:{file:FileNode;close:()=>void}){
  const query=useStorageNode(file.id),mutation=useStorageMutation(),details=query.data??file;

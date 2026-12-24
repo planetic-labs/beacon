@@ -7,6 +7,7 @@ export function AppUpdate() {
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const reloadOnChange = useRef(false);
+  const activeVersion = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
     let live = true;
@@ -16,11 +17,19 @@ export function AppUpdate() {
     const version = import.meta.env.VITE_SHELL_VERSION;
     const report = () => navigator.serviceWorker.controller?.postMessage({ type: "beacon:client-version", version });
     const changed = () => {
+      activeVersion.current = undefined;
+      if (reloadOnChange.current && navigator.serviceWorker.controller) {
+        location.reload();
+        return;
+      }
       report();
-      if (reloadOnChange.current) location.reload();
     };
     const message = (event: MessageEvent) => {
       if (event.origin !== location.origin) return;
+      if (event.data?.type === "beacon:active-version" && event.source === navigator.serviceWorker.controller) {
+        activeVersion.current = event.data.version;
+        if (reloadOnChange.current && event.data.version && event.data.version !== version) location.reload();
+      }
       if (["beacon:version-query", "beacon:active-version"].includes(event.data?.type)) {
         if (event.data.version && event.data.version !== version) setAvailable(true);
         if (event.data.type === "beacon:version-query")
@@ -42,7 +51,11 @@ export function AppUpdate() {
       if (!live) return;
       workerRegistration = reg;
       setRegistration(reg);
-      const waiting = () => { if (reg.waiting && navigator.serviceWorker.controller) setAvailable(true); };
+      const waiting = () => {
+        if (!reg.waiting || !navigator.serviceWorker.controller) return;
+        setAvailable(true);
+        if (reloadOnChange.current) reg.waiting.postMessage({ type: "beacon:activate-update" });
+      };
       const watch = () => {
         const worker = reg.installing;
         if (worker) {
@@ -83,10 +96,15 @@ export function AppUpdate() {
       }
       setError("");
       setApplying(true);
+      reloadOnChange.current = true;
       if (registration?.waiting) {
-        reloadOnChange.current = true;
         registration.waiting.postMessage({ type: "beacon:activate-update" });
-      } else location.reload();
+      } else if (activeVersion.current && activeVersion.current !== import.meta.env.VITE_SHELL_VERSION) {
+        location.reload();
+      } else {
+        navigator.serviceWorker.controller?.postMessage({ type: "beacon:client-version", version: import.meta.env.VITE_SHELL_VERSION });
+        void registration?.update().catch(() => {});
+      }
     }}>{applying ? "Обновляем…" : "Обновить"}</Button>
   </aside>;
 }

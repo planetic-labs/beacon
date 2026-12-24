@@ -1,3 +1,4 @@
+/material-cache/
 .git
 .env*
 !.env.example

@@ -52,6 +52,7 @@ export const user = pgTable("user", {
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
   role: text("role").notNull().default("user"),
+  inviteOnboardingPending: boolean("invite_onboarding_pending").notNull().default(false),
   banned: boolean("banned").notNull().default(false),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   banReason: text("ban_reason"),
@@ -169,6 +170,29 @@ export const groups = pgTable("membership_group", {
   name: text("name").notNull(),
   createdAt: time("created_at"),
 });
+export const inviteSettings = pgTable("invite_settings", {
+  id: integer("id").primaryKey().default(1),
+  defaultGroupId: uuid("default_group_id").notNull().references(() => groups.id),
+  managerGroupId: uuid("manager_group_id").references(() => groups.id),
+}, t => [check("invite_settings_singleton", sql`${t.id}=1`)]);
+export const invites = pgTable("invite", {
+  id: uuid("id").primaryKey(),
+  createdBy: uuid("created_by").notNull().references(() => user.id),
+  createdAt: time("created_at"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  useLimit: integer("use_limit"),
+  used: integer("used").notNull().default(0),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+}, t => [check("invite_usage_check", sql`${t.used}>=0 and (${t.useLimit} is null or ${t.used}<=${t.useLimit})`)]);
+export const inviteChallenges = pgTable("invite_challenge", {
+  id: uuid("id").primaryKey(),
+  inviteId: uuid("invite_id").notNull().references(() => invites.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  digest: text("digest").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  sentAt: time("sent_at"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, t => [index("invite_challenge_expiry_idx").on(t.expiresAt)]);
 export const groupMembers = pgTable(
   "group_member",
   {
@@ -531,6 +555,15 @@ export const receiptCheckpoints = pgTable("receipt_checkpoint", {
 ]);
 
 // Managed file spaces share users/authentication with Beacon, never chat permissions.
+export const videoCacheSettings = pgTable("video_cache_settings", {
+  id: integer("id").primaryKey().default(1),
+  maxFileGiB: integer("max_file_gib").notNull().default(10),
+  minFreeGiB: integer("min_free_gib").notNull().default(10),
+}, t => [
+  check("video_cache_settings_singleton", sql`${t.id}=1`),
+  check("video_cache_settings_limits", sql`${t.maxFileGiB} between 0 and 1000000 and ${t.minFreeGiB} between 1 and 1000000`),
+]);
+
 export const storageSpaces = pgTable("storage_space", {
   id: id(), name: text("name").notNull(),
   personalFolderLabel: text("personal_folder_label").notNull().default("Пользователи"),

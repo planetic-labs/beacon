@@ -11,6 +11,7 @@ export default defineConfig({
   plugins: [react(), shellCache()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
+    hmr: { overlay: false },
     fs: { allow: ["./", "../../packages/shared", "../../node_modules"].map(path => fileURLToPath(new URL(path, import.meta.url))) },
   },
   build: { sourcemap: false },
