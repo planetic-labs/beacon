@@ -1,19 +1,20 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: [CI]
+    types: [requested, completed]
+    branches: ['dependabot/**']
 
 permissions: {}
 
 jobs:
   auto-merge:
     if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.user.id == 49699333 &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.draft == false
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/checks.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.action == 'requested' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -22,9 +23,22 @@ jobs:
     steps:
       # Never check out or execute PR code in this privileged workflow.
       # Required branch checks, configured in GitHub, gate the actual merge.
-      - name: Enable auto-merge after required checks
-        run: gh pr merge --auto --squash --match-head-commit "$PR_HEAD" "$PR_URL"
+      - name: Enable auto-merge for the verified Dependabot head
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Resolve the current PR even when workflow_run.pull_requests is empty.
+          number=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=main -f "head=$GITHUB_REPOSITORY_OWNER:$HEAD_BRANCH" |
+            jq -r --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" --arg branch "$HEAD_BRANCH" '
+              .[] | select(
+                .user.login == "dependabot[bot]" and .user.id == 49699333 and
+                .head.repo.full_name == $repo and .head.ref == $branch and .head.sha == $sha and
+                .base.ref == "main" and .state == "open" and .draft == false and .auto_merge == null
+              ) | .number')
+          if [[ "$number" =~ ^[0-9]+$ ]]; then
+            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"
+          fi
