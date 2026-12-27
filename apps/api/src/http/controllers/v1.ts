@@ -42,11 +42,23 @@ async function handler(
 ) {
   try {
     checkOrigin(request);
+    const started = performance.now();
     const u = await actor(request.headers);
+    const authenticated = performance.now();
     const method = request.method;
     const data = ["GET", "DELETE"].includes(method) ? {} : await request.json();
-    const ok = (value: unknown) =>
-      Response.json(value, { headers: { "Cache-Control": "no-store" } });
+    const ok = (value: unknown) => {
+      const response = Response.json(value, { headers: { "Cache-Control": "no-store" } });
+      if (method === "GET" && p[0] === "admin" && p.length === 2 &&
+          ["invites", "system-profiles", "groups", "chats"].includes(p[1])) {
+        const authMs = Math.round(authenticated - started);
+        const dataMs = Math.round(performance.now() - authenticated);
+        response.headers.set("Server-Timing", `auth;dur=${authMs}, data;dur=${dataMs}`);
+        if (authMs + dataMs >= 1000)
+          console.warn("WARN slow admin list", { section: p[1], authMs, dataMs });
+      }
+      return response;
+    };
     if (p[0] === "system-profiles" && p.length === 1 && method === "GET") {
       return ok(await rows(sql`
         select u.id,u.name,u.image from system_profile_operator a

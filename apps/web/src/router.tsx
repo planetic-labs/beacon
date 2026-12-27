@@ -37,6 +37,7 @@ const adminStickers = createRoute({ getParentRoute: () => app, path: "/admin/sti
 const adminUsers = createRoute({ getParentRoute: () => app, path: "/admin/users" });
 const adminGroups = createRoute({ getParentRoute: () => app, path: "/admin/groups" });
 const adminSystemProfiles = createRoute({ getParentRoute: () => app, path: "/admin/system-profiles" });
+const adminCache = createRoute({ getParentRoute: () => app, path: "/admin/cache" });
 const adminStorage = createRoute({ getParentRoute: () => app, path: "/admin/storage" });
 const adminChats = createRoute({ getParentRoute: () => app, path: "/admin/chats" });
 const consent = createRoute({ getParentRoute: () => root, path: "/consent", component: Consent });
@@ -54,7 +55,7 @@ function RegistrationDocumentPage() {
   return <RegistrationDocument id={documentId} />;
 }
 export const router = createRouter({
-  routeTree: root.addChildren([app.addChildren([index, chat, materials, material, storage, more, myStickers, home, people, profile, settings, settingsProfile, settingsSecurity, settingsNotifications, settingsStickers, settingsFolders, settingsData, settingsAbout, admin, adminStickers, adminUsers, adminSystemProfiles, adminGroups, adminChats, adminStorage, adminInvites]), consent, invite, registrationDocument]),
+  routeTree: root.addChildren([app.addChildren([index, chat, materials, material, storage, more, myStickers, home, people, profile, settings, settingsProfile, settingsSecurity, settingsNotifications, settingsStickers, settingsFolders, settingsData, settingsAbout, admin, adminStickers, adminUsers, adminSystemProfiles, adminGroups, adminChats, adminStorage, adminCache, adminInvites]), consent, invite, registrationDocument]),
   defaultPreload: "intent",
 });
 declare module "@tanstack/react-router" {

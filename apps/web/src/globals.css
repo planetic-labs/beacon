@@ -674,7 +674,12 @@ button:disabled {
 .app .composer-line-layout[data-has-content="true"] .composer-emoji { grid-column: 1; }
 .app .composer-line-layout[data-has-content="true"] .send-button { grid-column: 3; }
 
-.storage-admin { min-width: 0; }
+.storage-admin, .cache-admin { min-width: 0; }
+.cache-stats { margin: 0; }
+.cache-stats div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.cache-stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cache-admin form { display: grid; gap: 12px; min-width: 0; }
+.cache-admin form > button { justify-self: start; max-width: 100%; white-space: normal; }
 .storage-admin h3 { margin: 0; font-size: 16px; }
 .storage-admin-scope { display: grid; gap: 10px; min-width: 0; }
 .storage-admin .inline-actions button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

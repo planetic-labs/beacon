@@ -1,8 +1,10 @@
+import { readFile } from 'node:fs/promises';
 // Synthetic API responses exercise responsive UI without touching development data.
 import { chromium,expect } from '@playwright/test';
 import { createServer } from '../apps/web/node_modules/vite/dist/node/index.js';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+const clip = await readFile(new URL('../apps/web/public/demo/flower.mp4', import.meta.url));
 const root=fileURLToPath(new URL('../apps/web/',import.meta.url));
 const server=await createServer({root,configFile:`${root}/vite.config.ts`,server:{host:'127.0.0.1',port:0}});await server.listen();
 const address=server.httpServer!.address();if(!address||typeof address==='string')throw new Error('No port');
@@ -39,6 +41,7 @@ try{for(const width of [1440,390,320]){
  }
  const value=p==='/api/v1/me'?{...me,role:'user'}:p==='/api/v1/users'?[me]:p==='/api/push'?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:p==='/api/storage/spaces'?[space]:p==='/api/storage'?{nodes:url.searchParams.has('parentId')?(fileParent===folder.id?[{...file,parent_id:fileParent}]:[]):[folder,...(fileParent===null?[file]:[]),...formatExamples,...Array.from(uploads.values()).filter(item=>item.ready).map(item=>({...file,...item,state:'ready'}))],breadcrumbs:url.searchParams.has('parentId')?[{id:folder.id,name:folder.name}]:[],canWrite:true}:p===`/api/storage/${file.id}`?file:[];
  if(p===`/api/storage/${formatExamples[0].id}/card`)return route.fulfill({json:{checking:true,available:false,chapters:[]}});
+ if(p===`/api/storage/content/${formatExamples[0].id}`)return route.fulfill({contentType:'video/mp4',body:clip});
  if(p===`/api/storage/content/${file.id}`){
   if(route.request().method()==='HEAD')return route.fulfill({status:allowDownload?204:401});
   if(allowDownload&&url.searchParams.has('download'))return route.fulfill({headers:{'Content-Disposition':'attachment; filename=note.txt'},body:'abcdef'});
@@ -111,7 +114,15 @@ try{for(const width of [1440,390,320]){
  const waiting=Array.from(uploads.values()).slice(1);for(const item of waiting)await expect(page.getByRole('button',{name:item.name,exact:true})).toHaveCount(0);
  waiting[0].ready=true;await expect(page.getByRole('button',{name:waiting[0].name,exact:true})).toBeVisible();await expect(page.getByRole('button',{name:waiting[1].name,exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Клип.mp4',exact:true}).click();
- await expect(page.getByRole('dialog',{name:'Клип.mp4'}).locator('video')).toHaveAttribute('src',`/api/storage/content/${formatExamples[0].id}`);
+ const player=page.getByRole('dialog',{name:'Клип.mp4'}).locator('.beacon-media');
+ const video=player.locator('video');
+ await expect(video).toHaveAttribute('src',`/api/storage/content/${formatExamples[0].id}`);
+ await expect(video).toHaveJSProperty('controls',false);
+ await expect(player.getByRole('button').first()).toBeVisible();
+ await video.evaluate(async (v:HTMLVideoElement)=>{v.muted=true;await v.play();});
+ await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(0);
+ await video.evaluate((v:HTMLVideoElement)=>v.pause());
+ assert.ok(await player.evaluate(node=>node.getBoundingClientRect().right<=innerWidth));
  await page.getByRole('button',{name:'Закрыть просмотр'}).click();
  await page.getByRole('searchbox',{name:'Поиск файлов'}).fill('Заметка');await expect(page.getByRole('button',{name:'Документы',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'Заметка.txt',exact:true}).click();await expect(page.getByRole('dialog',{name:'Заметка.txt'})).toBeVisible();await expect(page.locator('.ss-preview pre')).toHaveText('abcdef');await page.getByRole('button',{name:'Скачать оригинал'}).click();await expect(page.getByRole('alert')).toContainText('Сессия недействительна');await expect(page.getByRole('button',{name:'Войти снова'})).toBeVisible();await page.getByRole('button',{name:'Закрыть просмотр'}).click();
@@ -132,12 +143,13 @@ try{for(const width of [1440,390,320]){
  await page.screenshot({path:`/tmp/storage-files-${width}.png`});assert.deepEqual(errors,[]);if(width<=780){await page.getByRole('navigation',{name:'Навигация',exact:true}).getByRole('button',{name:'Чаты',exact:true}).click();await expect(page).toHaveURL(base+'/');}const shared={...space,name:'Общее',owner_id:null,personal_folder_label:'Пользователи'};
  let friendlyLabels=false;
  await context.route('**/api/v1/me',r=>r.fulfill({json:me}));
- let limits={maxFileGiB:10,minFreeGiB:10};
+ let limits={maxTotalGiB:20,maxFileGiB:10,minFreeGiB:10};
  let grants:{id:string;group_name:string;access:string;node_id:string|null;node_name?:string}[]=[];
  await context.route('**/api/v1/admin/groups',r=>r.fulfill({json:[{id:me.id,name:'Редакторы'}]}));
  await context.route('**/api/storage**',async route=>{
   const request=route.request(),url=new URL(request.url()),pathname=url.pathname;
   if(pathname===`/api/storage/spaces/${shared.id}`&&request.method()==='PATCH'){const body=request.postDataJSON();assert.equal(body.personalFolderLabel,'Участники');shared.personal_folder_label=body.personalFolderLabel;return route.fulfill({json:{ok:true}});}
+  if(pathname==='/api/storage/video-cache/stats')return route.fulfill({json:{freeBytes:3221225472,bytes:1073741824,files:4,hits:3,misses:1,localBytes:2048,filling:1}});
   if(pathname==='/api/storage/video-cache'){
    if(request.method()==='PUT')limits=request.postDataJSON();
    return route.fulfill({json:limits});
@@ -154,11 +166,19 @@ try{for(const width of [1440,390,320]){
  });
  await page.goto(base+'/admin/storage');await expect(page.getByRole('heading',{name:'Настройки хранилищ',exact:true})).toBeVisible();
  const adminPanel=page.locator('.storage-admin');await expect(adminPanel.getByLabel('Хранилище',{exact:true}).locator('option')).toHaveCount(1);
- await adminPanel.getByLabel('Максимальный размер одного видео, ГиБ').fill('8');
- await adminPanel.getByLabel('Минимум свободного места на диске, ГиБ').fill('12');
- await adminPanel.getByRole('button',{name:'Сохранить настройки кэша'}).click();
- await expect(adminPanel).toContainText('Настройки кэша сохранены');
- assert.deepEqual(limits,{maxFileGiB:8,minFreeGiB:12});
+ await expect(adminPanel.getByText('Статистика кэша')).toHaveCount(0);
+ await page.goto(base+'/admin/cache');
+ const cachePanel=page.locator('.cache-admin');
+ await expect(cachePanel).toContainText('3 ГиБ');
+ await expect(cachePanel).toContainText('75%');
+ await cachePanel.getByLabel('Общий объём кэша, ГиБ').fill('80');
+ await cachePanel.getByLabel('Максимальный размер одного файла, ГиБ').fill('8');
+ await cachePanel.getByLabel('Минимум свободного места на диске, ГиБ').fill('12');
+ await cachePanel.getByRole('button',{name:'Сохранить настройки кэша'}).click();
+ await expect(cachePanel).toContainText('Настройки кэша сохранены');
+ assert.deepEqual(limits,{maxTotalGiB:80,maxFileGiB:8,minFreeGiB:12});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await page.goto(base+'/admin/storage');
  await adminPanel.getByLabel('Название папки пользователей',{exact:true}).fill('Участники');await adminPanel.getByRole('button',{name:'Сохранить название',exact:true}).click();await expect(adminPanel).toContainText('Название сохранено');
  await adminPanel.getByRole('button',{name:folder.name,exact:true}).click();await adminPanel.getByLabel('Доступ',{exact:true}).selectOption('write');
  await adminPanel.getByRole('button',{name:'Добавить доступ к этой папке',exact:true}).click();

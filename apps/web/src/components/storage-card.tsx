@@ -41,8 +41,7 @@ export function StorageCardPreview({file}:{file:FileNode}){
   <MediaPlayer
     src={profileContentUrl(`/api/storage/content/${file.id}`)}
     kind={file.mime.startsWith('audio/')?'audio':'video'}
-    nativeVideo
-    className="ss-original-player"
+    startAt={0}
     title={file.name}
     poster={readyCard?.coverId?profileContentUrl(`/api/storage/${file.id}/card/cover`):undefined}
     seek={seek}

@@ -17,9 +17,20 @@ try{
   const me={id:"019a0000-0000-7000-8000-000000000001",name:"Тестовый пользователь",firstName:"Тестовый",lastName:"Пользователь",email:"user@example.com",banned:false,role};
   page.on("pageerror",error=>errors.push(error.message));
   await context.route("**/socket.io/**",route=>route.abort());
+  let profileMenuRequests=0, profileLists=0, inviteLists=0;
+  const delayed = Promise.withResolvers<void>();
   await context.route("**/api/**",async route=>{
    const path=new URL(route.request().url()).pathname;
-   const value=path==="/api/storage/video-cache"?{maxFileGiB:10,minFreeGiB:10}:path==="/api/materials"?{materials:[],playlists:[]}:path==="/api/v1/admin/groups"?(width===1440?[{id:"019a0000-0000-7000-8000-000000000002",name:"Редакторы",code:"editors",members:[me.id]}]:[]):path==="/api/v1/me"?me:path==="/api/v1/users"?[me]:path==="/api/push"?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:[];
+   if(path==="/api/v1/system-profiles")profileMenuRequests++;
+   if(path==="/api/v1/admin/system-profiles"){
+    if(++profileLists===2)await delayed.promise;
+    return route.fulfill({json:[]});
+   }
+   if(path==="/api/v1/admin/invites"){
+    if(++inviteLists===2)await delayed.promise;
+    return route.fulfill({json:{settings:null,groups:[],invites:[]}});
+   }
+   const value=path==="/api/storage/video-cache/stats"?{bytes:0,files:0,hits:0,misses:0,localBytes:0,filling:0}:path==="/api/storage/video-cache"?{maxTotalGiB:20,maxFileGiB:10,minFreeGiB:10}:path==="/api/materials"?{materials:[],playlists:[]}:path==="/api/v1/admin/groups"?(width===1440?[{id:"019a0000-0000-7000-8000-000000000002",name:"Редакторы",code:"editors",members:[me.id]}]:[]):path==="/api/v1/me"?me:path==="/api/v1/users"?[me]:path==="/api/push"?{configured:false,enabled:true,showPreview:false,publicKey:null,mutedChatIds:[]}:[];
    await route.fulfill({json:value});
   });
   await page.goto(base);await expect(page.getByRole("heading",{name:"Чаты",exact:true})).toBeVisible();
@@ -60,12 +71,34 @@ try{
    await page.goto(base+"/admin/storage");
    await expect(page.getByText("Этот раздел доступен только администраторам.",{exact:true})).toBeVisible();
    await expect(page.locator(".storage-admin")).toHaveCount(0);
+   await page.goto(base+"/admin/cache");
+   await expect(page.getByText("Этот раздел доступен только администраторам.",{exact:true})).toBeVisible();
+   await expect(page.locator(".cache-admin")).toHaveCount(0);
    await page.goto(base);
   }
   if(role==="admin"){
    if(width<=780){await navigation.getByRole("button",{name:"Ещё",exact:true}).click();await page.locator(".more-links").getByRole("button",{name:"Администрирование",exact:true}).click();}else await navigation.getByRole("button",{name:"Администрирование",exact:true}).click();
    await page.getByRole("navigation",{name:"Разделы администрирования"}).getByRole("button",{name:"Хранилища",exact:true}).click();
    await expect(page).toHaveURL(`${base}/admin/storage`);await expect(page.getByRole("heading",{name:"Настройки хранилищ",exact:true})).toBeVisible();await expect(page.locator(".storage-admin")).toContainText("Общие хранилища не настроены");
+   if(width<=780)await page.getByRole("button",{name:"Назад к разделам",exact:true}).click();
+   await page.getByRole("navigation",{name:"Разделы администрирования"}).getByRole("button",{name:"Кэширование",exact:true}).click();
+   await expect(page).toHaveURL(base+"/admin/cache");
+   await expect(page.getByRole("heading",{name:"Статистика кэша"})).toBeVisible();
+   if(width===1440){
+    const before=profileMenuRequests;
+    const menu=page.getByRole("navigation",{name:"Разделы администрирования"});
+    try {
+     for(let round=1;round<=2;round++){
+      await menu.getByRole("button",{name:"Системные профили",exact:true}).click();
+      await expect.poll(()=>profileLists).toBe(round);
+      await expect(page.getByRole("button",{name:"Создать профиль"})).toBeVisible();
+      await menu.getByRole("button",{name:"Приглашения",exact:true}).click();
+      await expect.poll(()=>inviteLists).toBe(round);
+      await expect(page.getByRole("heading",{name:"Новое приглашение"})).toBeVisible();
+     }
+     assert.equal(profileMenuRequests,before);
+    } finally { delayed.resolve(); }
+   }
    if(width<=780){await page.getByRole("button",{name:"Назад к разделам",exact:true}).click();await page.getByRole("button",{name:"Назад в Ещё",exact:true}).click();await navigation.getByRole("button",{name:"Чаты",exact:true}).click();}
   }
   if(width<=780){await navigation.getByRole("button",{name:"Ещё",exact:true}).click();await page.locator(".more-links").getByRole("button",{name:"Настройки",exact:true}).click();}else await navigation.getByRole("button",{name:"Настройки",exact:true}).click();await expect(page).toHaveURL(`${base}/settings`);

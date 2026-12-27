@@ -19,6 +19,7 @@ import { Materials } from "./materials";
 import { Storage } from "./storage";
 import { SystemProfiles } from "./system-profiles";
 import { StorageAdmin } from "./storage-admin";
+import { CacheAdmin } from "./cache-admin";
 import { ComposerFrame, createComposerState } from "./composer-state";
 import { DeviceData } from "./device-data";
 import { useOfflineSync } from "./offline-sync";
@@ -129,7 +130,10 @@ export function Beacon(): ReactNode {
     [error, setError] = useState("");
   const [availableProfiles,setAvailableProfiles]=useState<Pick<User,"id"|"name">[]>([]);
   useEffect(()=>{
-    if(!me?.id)return;
+    if(!me?.id||!["/more","/settings","/settings/profile"].includes(pathname)){
+      setAvailableProfiles([]);
+      return;
+    }
     let active=true;
     void api<Pick<User,"id"|"name">[]>("system-profiles","GET",undefined,true).then(profiles=>{
       if(active && Array.isArray(profiles))setAvailableProfiles(profiles);
@@ -151,6 +155,7 @@ export function Beacon(): ReactNode {
     { path: "/admin/groups", title: "Группы пользователей", icon: "users" },
     { path: "/admin/chats", title: "Групповые чаты", icon: "chats" },
     { path: "/admin/storage", title: "Хранилища", icon: "storage" },
+    { path: "/admin/cache", title: "Кэширование", icon: "cache" },
   ] as const;
   const systemGroups = [
     {role:"admin",name:"Администраторы",description:"Управление пользователями, группами и остальными разделами администрирования."},
@@ -428,9 +433,11 @@ export function Beacon(): ReactNode {
     const routeChat = pathname.startsWith("/chats/") ? pathname.slice("/chats/".length) : legacyChat;
     if (routeChat && routeChat !== selectedRef.current) void open(routeChat);
     else if (pathname === "/" && !routeChat) { setSelected(null); selectedRef.current = null; }
-    if (!systemProfileId) void syncPushDevice().catch(()=>{});
     return()=>{live=false;navigator.serviceWorker?.removeEventListener("message",listener)};
   },[me?.id,me?.firstName,me?.lastName,pathname,legacyChat]);
+  useEffect(()=>{
+    if (me?.firstName && me.lastName && !systemProfileId) void syncPushDevice().catch(()=>{});
+  },[me?.id,me?.firstName,me?.lastName]);
   useEffect(() => {
     const media = matchMedia("(max-width:780px)");
     const change = () => setDevice(media.matches ? "mobile" : "desktop");
@@ -1725,6 +1732,7 @@ export function Beacon(): ReactNode {
               : me.role !== "admin" ? <p>Этот раздел доступен только администраторам.</p>
               : adminPage.path === "/admin/system-profiles" ? <SystemProfiles users={users} notify={notify}/>
               : adminPage.path === "/admin/storage" ? <StorageAdmin key={me.id}/>
+              : adminPage.path === "/admin/cache" ? <CacheAdmin key={me.id}/>
               : adminPage.path === "/admin/stickers" ? <StickerAdmin key="all" scope="all" notify={notify} />
               : adminPage.path === "/admin/groups" ? (
                 <div className="settings-card">

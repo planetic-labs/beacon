@@ -895,6 +895,26 @@ test("system profiles use delegated identity, with private drafts and independen
   }));
   const [admin, first, second] = people;
   const adminCookie = await login(admin.email), firstCookie = await login(first.email), secondCookie = await login(second.email);
+  // Reading either admin page must not queue behind an unrelated account write.
+  const blocker = await pool.connect();
+  try {
+    await blocker.query("begin");
+    await blocker.query('select id from "user" where id=$1 for update', [admin.id]);
+    const timer = setTimeout(() => void blocker.query("rollback"), 3000);
+    try {
+      for (const path of ["admin/system-profiles", "admin/invites"]) {
+        const start = performance.now();
+        const result = await call(path, "GET", undefined, adminCookie);
+        const elapsed = Math.round(performance.now() - start);
+        assert.equal(result.status, 200);
+        assert.match(result.headers.get("server-timing") ?? "", /^auth;dur=\d+, data;dur=\d+$/);
+        assert.ok(elapsed < 2000, `${path} waited ${elapsed} ms for a user row lock`);
+      }
+    } finally { clearTimeout(timer); }
+  } finally {
+    await blocker.query("rollback");
+    blocker.release();
+  }
   const created = await call("admin/system-profiles", "POST", { firstName:"System", lastName:"Profile" }, adminCookie);
   assert.equal(created.status, 200, await created.clone().text());
   const { id } = await created.json();
