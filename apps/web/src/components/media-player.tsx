@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import "../media-player.css";
 
-const Player = lazy(() => import("./media-player-core"));
+export const preloadMediaPlayer = () => import("./media-player-core");
+const Player = lazy(preloadMediaPlayer);
 export type PlaybackEvent = {
   type: "play" | "pause" | "timeupdate" | "seeking" | "seeked" | "ended" | "ratechange";
   position: number;
@@ -13,7 +14,6 @@ export type MediaPlayerProps = {
   title: string;
   kind?: "video" | "audio";
   className?: string;
-  nativeVideo?: boolean;
   poster?: string;
   pauseWhenHidden?: boolean;
   startAt?: number;

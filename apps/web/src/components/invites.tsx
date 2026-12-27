@@ -1,3 +1,4 @@
+import { useAdminList } from "./admin-query";
 import { Link } from "@tanstack/react-router";
 import { Form } from "react-aria-components";
 import { useEffect, useState } from "react";
@@ -137,25 +138,12 @@ type InviteAdminData = {
 const adminPath = "admin/invites";
 
 export function InviteAdmin({ admin, notify }: { admin: boolean; notify: (error: unknown) => void }) {
-  const [data, setData] = useState<InviteAdminData>();
-  const [loadError, setLoadError] = useState(false);
+  const {data, loadError, load} = useAdminList<InviteAdminData>(adminPath, admin);
   const [busy, setBusy] = useState(false);
   const [unlimited, setUnlimited] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
   const [newInvite, setNewInvite] = useState("");
 
-  async function load() {
-    const result = await api<InviteAdminData>(adminPath);
-    setData(result);
-    setLoadError(false);
-  }
-  useEffect(() => {
-    let active = true;
-    void api<InviteAdminData>(adminPath).then(value => {
-      if (active) setData(value);
-    }).catch(() => { if (active) setLoadError(true); });
-    return () => { active = false; };
-  }, []);
   async function change(action: () => Promise<unknown>) {
     setBusy(true);
     try { await action(); await load(); }
@@ -168,7 +156,7 @@ export function InviteAdmin({ admin, notify }: { admin: boolean; notify: (error:
     <Button onClick={() => void load().catch(notify)}>Повторить</Button></p>;
   if (!data) return <p role="status">Загружаем приглашения…</p>;
   return <>
-    {admin && <Form className="settings-card admin-form" onSubmit={event => {
+    {admin && <Form key={JSON.stringify(data.settings)} className="settings-card admin-form" onSubmit={event => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       void change(() => api(`${adminPath}/settings`, "PATCH", {

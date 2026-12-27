@@ -9,7 +9,7 @@ const base='http://127.0.0.1:'+(server.httpServer!.address() as {port:number}).p
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
 const shots=process.env.SCREENSHOT_DIR??'/tmp';
 async function scenario(role:string,width:number,manage=false){
- const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'}),page=await context.newPage(),errors:string[]=[],progress:any[]=[];
+ const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'}),page=await context.newPage(),errors:string[]=[],progress:any[]=[],plays:any[]=[];
  const data=materialCatalogFixture();data.materials[1]={...data.materials[1],kind:'audio',mime:'audio/mpeg'};data.materials[2]={...data.materials[2],kind:'document',mime:'text/plain',duration:0,chapters:[]};
  const folderId=materialId(20),spaceId=materialId(90);let folderEnabled=!manage,virtuals:any[]=[],saved=false;
  const node=(m:ReturnType<typeof materialFixture>)=>({id:m.id,space_id:spaceId,parent_id:folderId,name:m.fileName,directory:false,state:'ready',size:m.size,mime:m.mime,favorite:false,updated_at:m.updatedAt,sha256:null,hash_state:'none'});
@@ -24,6 +24,7 @@ async function scenario(role:string,width:number,manage=false){
   else if(p==='/api/storage')value={nodes:url.searchParams.get('parentId')===folderId?data.materials.map(node):[folder],breadcrumbs:url.searchParams.has('parentId')?[{id:folderId,name:folder.name}]:[],canWrite:true,nextOffset:null};
   else if(p==='/api/storage/playlists'){if(req.method()==='POST'){const v=req.postDataJSON();virtuals.push({...v,id:materialId(33),kind:'virtual',files:v.materialIds.map((id:string)=>({id,name:data.materials.find(m=>m.id===id)!.fileName}))});value={id:materialId(33)};}else value=virtuals;}
   else if(p===`/api/storage/${folderId}/playlist`){if(req.method()==='PUT')folderEnabled=req.postDataJSON().enabled;value={folderId,enabled:folderEnabled};}
+  else if(p.endsWith('/play')){plays.push(req.postDataJSON());value={ok:true};}
   else if(p.endsWith('/progress')){progress.push(req.postDataJSON());value={ok:true};}
   else if(p.endsWith('/card')&&p.startsWith('/api/storage/')){const id=p.split('/')[3],m=data.materials.find(m=>m.id===id)!;if(req.method()==='PUT'){Object.assign(m,req.postDataJSON());saved=true;value={id};}else value={...m,canWrite:true};}
   else if(p.endsWith('/content')){const id=p.split('/')[3],m=data.materials.find(m=>m.id===id);if(m?.kind==='document'){await route.fulfill({contentType:'text/plain',body:'Текст документа'});return;}const match=req.headers().range?.match(/^bytes=(\\d+)-(\\d*)$/),start=match?Number(match[1]):0,end=match?.[2]?Math.min(Number(match[2]),bytes.length-1):bytes.length-1;await route.fulfill({status:match?206:200,headers:{'content-type':'video/mp4','accept-ranges':'bytes','content-length':String(end-start+1),...(match?{'content-range':`bytes ${start}-${end}/${bytes.length}`}:{})},body:bytes.subarray(start,end+1)});return;}
@@ -35,7 +36,11 @@ async function scenario(role:string,width:number,manage=false){
   await page.goto(base+'/materials/'+materialId(1)+'?t=2');await expect(page.getByRole('heading',{name:'Материал 1',exact:true})).toBeVisible();
   const video=page.locator('.beacon-media video');await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(1.8);
   await page.getByRole('region',{name:'Оглавление'}).getByRole('button',{name:/Основная часть/}).click();await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(2.8);
-  await video.evaluate((v:HTMLVideoElement)=>v.play());await video.evaluate((v:HTMLVideoElement)=>v.pause());await expect.poll(()=>progress.length).toBeGreaterThan(0);
+  assert.equal(plays.length,0);
+  await video.evaluate((v:HTMLVideoElement)=>v.play());
+  await expect.poll(()=>plays.length).toBeGreaterThan(0);
+  assert.ok(plays[0].revision>0);
+  await video.evaluate((v:HTMLVideoElement)=>v.pause());await expect.poll(()=>progress.length).toBeGreaterThan(0);
   await expect(page.getByRole('button',{name:'Редактировать материал',exact:true})).toHaveCount(0);await expect(page.getByRole('region',{name:'Дополнительные материалы'})).toHaveCount(0);
   await page.screenshot({path:`${shots}/beacon-file-material-${role}-${width}.png`});
   await page.getByRole('button',{name:'К материалам',exact:true}).click();await expect(page.locator('.mv-video-grid .mv-video')).toHaveCount(3);

@@ -7,7 +7,7 @@ import {Button} from './app-button';
 import {localGeneration} from '../offline';
 import {materialApi,useMaterialCatalog,useMaterialDetail} from './materials-data';
 import {FileContent,materialTime,kindLabel} from './file-content';
-import type {PlaybackEvent} from './media-player';
+import {preloadMediaPlayer,type PlaybackEvent} from './media-player';
 import '../materials.css';
 export {materialTime} from './file-content';
 export function VideoCard({video,compact=false,open}:{video:Material;compact?:boolean;open:()=>void}){
@@ -18,6 +18,7 @@ export function VideoCard({video,compact=false,open}:{video:Material;compact?:bo
 }
 export function Materials({back,admin=false}:{back:()=>void;admin?:boolean}){
  const catalog=useMaterialCatalog(),navigate=useNavigate(),pathname=useLocation({select:l=>l.pathname}),search=useSearch({strict:false}),id=pathname.startsWith('/materials/')?pathname.split('/')[2]:undefined,query=useMaterialDetail(id),detail=query.data;
+ useEffect(()=>{void preloadMediaPlayer().catch(()=>{});},[]);
  const [view,setView]=useState('overview'),[filter,setFilter]=useState(''),[menuOpen,setMenuOpen]=useState(false),[seek,setSeek]=useState<{seconds:number;key:number}>(),[error,setError]=useState('');
  const position=useRef(0),lastSave=useRef(0),queue=useRef(Promise.resolve()),positions=useRef(new Map<string,number>());
  const explicit=search.t===undefined?undefined:Number(search.t),startAt=explicit!==undefined&&Number.isFinite(explicit)&&explicit>=0?explicit:detail?.position;
@@ -29,7 +30,9 @@ export function Materials({back,admin=false}:{back:()=>void;admin?:boolean}){
   const flush=()=>persist(m,positions.current.get(m.id)??m.position),hidden=()=>{if(document.hidden)flush();};
   document.addEventListener('visibilitychange',hidden);window.addEventListener('pagehide',flush);return()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',flush);flush();};
  },[detail?.id,detail?.revision,detail?.available,detail?.needsReview,explicit]);
- function playback(event:PlaybackEvent){if(!detail)return;position.current=event.position;positions.current.set(detail.id,event.position);if(['play','ratechange','seeking'].includes(event.type))return;const now=Date.now();if(event.type==='timeupdate'&&now-lastSave.current<10000)return;lastSave.current=now;persist(detail,event.position);}
+ function playback(event:PlaybackEvent){if(!detail)return;
+  if(event.type==='play'&&detail.kind==='video')void materialApi('/'+detail.id+'/play','POST',{revision:detail.revision}).catch(()=>{});
+  position.current=event.position;positions.current.set(detail.id,event.position);if(['play','ratechange','seeking'].includes(event.type))return;const now=Date.now();if(event.type==='timeupdate'&&now-lastSave.current<10000)return;lastSave.current=now;persist(detail,event.position);}
  const playlist=catalog.playlists.find(p=>p.id===view),visible=(playlist?playlist.materialIds.map(id=>catalog.materials.find(m=>m.id===id)).filter((m):m is Material=>!!m):catalog.materials).filter(m=>m.title.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
  const open=(materialId:string)=>void navigate({to:'/materials/$materialId',params:{materialId},search:{}});
  const choose=(key:string)=>{setView(key);setMenuOpen(false);void navigate({to:'/materials',search:{}});};
