@@ -557,9 +557,11 @@ export const receiptCheckpoints = pgTable("receipt_checkpoint", {
 // Managed file spaces share users/authentication with Beacon, never chat permissions.
 export const videoCacheSettings = pgTable("video_cache_settings", {
   id: integer("id").primaryKey().default(1),
+  maxTotalGiB: integer("max_total_gib").notNull().default(20),
   maxFileGiB: integer("max_file_gib").notNull().default(10),
   minFreeGiB: integer("min_free_gib").notNull().default(10),
 }, t => [
+  check("video_cache_settings_total", sql`${t.maxTotalGiB} between 1 and 1000000`),
   check("video_cache_settings_singleton", sql`${t.id}=1`),
   check("video_cache_settings_limits", sql`${t.maxFileGiB} between 0 and 1000000 and ${t.minFreeGiB} between 1 and 1000000`),
 ]);

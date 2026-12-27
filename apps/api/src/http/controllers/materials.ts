@@ -1,4 +1,4 @@
-import {videoCache,defaultLimits} from '../../modules/materials/video-cache';
+import {fileCache,defaultLimits} from '../../modules/files/block-cache';
 import {db} from '../../db';
 import {videoCacheSettings} from '../../db/schema';
 import type {FastifyInstance,FastifyReply} from 'fastify';
@@ -6,11 +6,15 @@ import {fromNodeHeaders} from 'better-auth/node';
 import {z} from 'zod';
 import {actor,adminOnly,checkOrigin,HttpError} from '../../lib/http';
 import {transaction,access,ancestors,node,audit,type User,type Node} from '../../modules/storage/service';
-import {readyFile,loadMaterial,saveFileCard,scheduleFolderScan,fileMime,folderPublished,ensureCard} from '../../modules/materials/service';
+import {cachedVideo,readyFile,loadMaterial,saveFileCard,scheduleFolderScan,fileMime,folderPublished,ensureCard} from '../../modules/materials/service';
 import {safeInlineTypes} from '../../modules/storage/validation';
 import {byteRange} from '../../modules/media/range';
 const uuid=z.uuid();
 export async function materialsRoutes(app:FastifyInstance){
+ app.get('/api/storage/video-cache/stats',async(request,reply)=>{
+  try{adminOnly(await actor(fromNodeHeaders(request.headers)));return reply.header('Cache-Control','no-store').send(await fileCache.stats());}
+  catch(error){return failure(error,reply);}
+ });
  app.route({method:['GET','PUT'],url:'/api/storage/video-cache',handler:cacheSettings});
  for(const url of ['/api/materials','/api/materials/*'])app.route({method:['GET','HEAD','POST','PUT','DELETE'],url,handler:run});
  for(const resource of ['card','playlist'])app.route({method:['GET','PUT','POST','DELETE'],url:`/api/storage/:fileId/${resource}`,handler:storageRun});
@@ -18,10 +22,11 @@ export async function materialsRoutes(app:FastifyInstance){
  for(const url of ['/api/storage/playlists','/api/storage/playlists/:playlistId'])app.route({method:['GET','POST','PUT','DELETE'],url,handler:virtualRun});
 }
 const limitsSchema = z.object({
+ maxTotalGiB: z.number().int().min(1).max(1_000_000),
  maxFileGiB: z.number().int().min(0).max(1_000_000),
  minFreeGiB: z.number().int().min(1).max(1_000_000),
 }).strict();
-const limitColumns = {maxFileGiB: videoCacheSettings.maxFileGiB, minFreeGiB: videoCacheSettings.minFreeGiB};
+const limitColumns = {maxTotalGiB: videoCacheSettings.maxTotalGiB, maxFileGiB: videoCacheSettings.maxFileGiB, minFreeGiB: videoCacheSettings.minFreeGiB};
 
 export async function readCacheLimits() {
  const [limits] = await db.select(limitColumns).from(videoCacheSettings);
@@ -36,7 +41,7 @@ async function cacheSettings(request:import('fastify').FastifyRequest, reply:Fas
   checkOrigin(new Request(new URL(request.url,process.env.APP_URL),{method:request.method,headers}));
   const limits = limitsSchema.parse(Buffer.isBuffer(request.body) ? JSON.parse(request.body.toString()) : request.body);
   await db.insert(videoCacheSettings).values(limits).onConflictDoUpdate({target:videoCacheSettings.id,set:limits});
-  videoCache.configure(limits);
+  fileCache.configure(limits);
   return reply.send({ok:true});
  } catch (error) {
   return failure(error,reply);
@@ -64,16 +69,21 @@ async function virtualRun(request:import('fastify').FastifyRequest,reply:Fastify
   });return reply.send(result);
  }catch(e){return failure(e,reply);}
 }
-async function publicCard(c:import('pg').PoolClient,id:string,u:User){const n=(await c.query('select * from storage_node where id=$1',[id])).rows[0];if(!n||n.directory||!await folderPublished(c,n))throw new HttpError(404,'Материал недоступен или плейлист не опубликован');return loadMaterial(c,id,u);}
+async function publicCard(c:import('pg').PoolClient,id:string,u:User,stream=false){const n=(await c.query('select * from storage_node where id=$1',[id])).rows[0];if(!n||n.directory||!await folderPublished(c,n))throw new HttpError(404,'Материал недоступен или плейлист не опубликован');return loadMaterial(c,id,u,stream?'stream':'published');}
 async function sendFile(reply:FastifyReply,headers:Headers,id:string,sourceId:string,revision:number,download:boolean,cover=false,published=false){
+ const started=performance.now();
  const file=await transaction(async c=>{
-  const row=(await c.query('select revision,fingerprint from material where id=$1',[sourceId])).rows[0];
+  const row=(await c.query('select revision,fingerprint,needs_review from material where id=$1',[sourceId])).rows[0];
   if(!row||row.revision!==revision)throw new HttpError(409,'Файл изменился');
-  if(published){const source=(await c.query('select * from storage_node where id=$1',[sourceId])).rows[0];if(!source||!await folderPublished(c,source))throw new HttpError(404,'Материал недоступен');}
+  if(published){const source=(await c.query('select * from storage_node where id=$1',[sourceId])).rows[0];if(!source||row.needs_review||!await folderPublished(c,source))throw new HttpError(404,'Материал недоступен');
+   if(!cover&&!download&&await cachedVideo(c,source,row))
+    return {n:source,size:Number(source.size),fingerprint:row.fingerprint,mode:'cache',handle:undefined};
+  }
   const file=await readyFile(c,id);
   if(!cover&&file.fingerprint!==row.fingerprint){await file.handle.close();throw new HttpError(409,'Файл изменился. Обновите страницу');}
   return file;
  },false);
+ reply.header('Server-Timing',`open;dur=${Math.round(performance.now()-started)}`);
  let sent=false;try{
   let range;try{range=byteRange(headers.get('range'),file.size);}catch{reply.header('Content-Range',`bytes */${file.size}`);throw new HttpError(416,'Неверный диапазон');}
   const mime=fileMime(file.n);if(cover&&!['image/png','image/jpeg','image/webp'].includes(mime))throw new HttpError(404,'Обложка недоступна');
@@ -83,11 +93,16 @@ async function sendFile(reply:FastifyReply,headers:Headers,id:string,sourceId:st
   reply.header('Content-Disposition',`${inline?'inline':'attachment'}; filename="file"; filename*=UTF-8''${name}`).header('Content-Length',String(range?range.end-range.start+1:file.size));
   if(range)reply.code(206).header('Content-Range',`bytes ${range.start}-${range.end}/${file.size}`);
   if(headers.get('x-beacon-head')==='1')return reply.send();
+  if(!file.handle){
+   const cached=await fileCache.cached('materials',id,revision,{size:file.size,fingerprint:file.fingerprint,name:file.n.name},range);
+   if(!cached)throw new HttpError(503,'Копия недоступна. Повторите запрос');
+   return reply.send(cached);
+  }
   const stream=published && !cover && !download && file.mode==='sshfs' && mime.startsWith('video/')
-    ? videoCache.stream(id,revision,file,range)
+    ? fileCache.stream("materials",id,revision,{handle:file.handle,size:file.size,fingerprint:file.fingerprint,name:file.n.name},range)
     : file.handle.createReadStream({start:range?.start,end:range?.end,autoClose:true});
   sent=true;return reply.send(stream);
- }finally{if(!sent)await file.handle.close();}
+ }finally{if(!sent)await file.handle?.close();}
 }
 function failure(error:unknown,reply:FastifyReply){const status=error instanceof HttpError?error.status:error instanceof z.ZodError||error instanceof SyntaxError?400:500;return reply.code(status).header('Cache-Control','no-store').send({error:status===500?'Не удалось выполнить запрос':error instanceof HttpError?error.message:'Проверьте данные карточки'});}
 async function storageRun(request:import('fastify').FastifyRequest,reply:FastifyReply){
@@ -112,9 +127,9 @@ async function storageRun(request:import('fastify').FastifyRequest,reply:Fastify
   if(request.method==='PUT'){await transaction(c=>saveFileCard(c,u,id,body));return reply.send({id});}
   const card=await transaction(c=>loadMaterial(c,id,u),false);
   if(!action){let canWrite=true;try{await transaction(c=>access(c,n.space_id,id,u,true),false);}catch(e){if(e instanceof HttpError&&e.status===403)canWrite=false;else throw e;}return reply.send({...card,canWrite});}
-  if(action==='cover'){if(!card.coverId)throw new HttpError(404,'Обложка не найдена');return sendFile(reply,headers,card.coverId,id,card.revision,false,true);}
+  if(action==='cover'){if(!card.coverId)throw new HttpError(404,'Обложка не найдена');return await sendFile(reply,headers,card.coverId,id,card.revision,false,true);}
   if(!card.available||card.checking)throw new HttpError(503,'Файл проверяется или недоступен');
-  return sendFile(reply,headers,id,id,card.revision,url.searchParams.has('download'));
+  return await sendFile(reply,headers,id,id,card.revision,url.searchParams.has('download'));
  }catch(e){return failure(e,reply);}
 }
 async function run(request:import('fastify').FastifyRequest,reply:FastifyReply){
@@ -145,25 +160,37 @@ async function run(request:import('fastify').FastifyRequest,reply:FastifyReply){
   }
   if(!parts.length||parts[0]==='playlists'||parts[0]==='files')throw new HttpError(405,'Карточками и плейлистами управляют в хранилище');
   const id=uuid.parse(parts[0]);
-  if(!['GET','HEAD'].includes(method)&&!(method==='POST'&&parts[1]==='progress'))throw new HttpError(405,'Карточками управляют в хранилище');
-  const card=await transaction(c=>publicCard(c,id,u),false);
+  if(!['GET','HEAD'].includes(method)&&!(method==='POST'&&['progress','play'].includes(parts[1])))throw new HttpError(405,'Карточками управляют в хранилище');
+  const streamRequest=['content','video'].includes(parts[1]);
+  const card=await transaction(c=>publicCard(c,id,u,streamRequest),false);
   if(!card.published||card.needsReview||!card.available&&!card.checking)throw new HttpError(404,'Материал недоступен или плейлист не опубликован');
   if(parts.length===1&&method==='GET')return reply.send(card);
+  if(parts[1]==='play'&&method==='POST'){
+   const body=Buffer.isBuffer(request.body)?JSON.parse(request.body.toString()):request.body;
+   const {revision}=z.object({revision:z.number().int().positive()}).strict().parse(body);
+   if(card.kind==='video'&&card.available&&!card.checking&&card.revision===revision)await transaction(async c=>{
+    const n=await node(c,id),m=await ensureCard(c,n);
+    if(m.revision!==revision||m.needs_review||!await folderPublished(c,n)||await cachedVideo(c,n,m))return;
+    const file=await readyFile(c,id);
+    if(file.mode!=='sshfs'||file.fingerprint!==m.fingerprint){await file.handle.close();return;}
+    fileCache.warm('materials',id,revision,{handle:file.handle,size:file.size,fingerprint:file.fingerprint,name:file.n.name});
+   },false);
+   return reply.send({ok:true});
+  }
   if(parts[1]==='progress'&&method==='POST'){
    if(!['video','audio'].includes(card.kind)||!card.available||card.checking)throw new HttpError(409,'Запись пока недоступна');
    const body=Buffer.isBuffer(request.body)?JSON.parse(request.body.toString()):request.body;
    const value=z.object({position:z.number().finite().min(0).max(card.duration),revision:z.number().int().positive()}).strict().parse(body);
    await transaction(async c=>{
-    const n=await node(c,id),current=await loadMaterial(c,id,u);
+    const n=await node(c,id),current=await loadMaterial(c,id,u,'published');
     if(!current.published||current.needsReview||!current.available||current.checking||current.revision!==value.revision)throw new HttpError(409,'Файл изменился');
     await c.query('insert into material_progress(user_id,material_id,revision,position) values($1,$2,$3,$4) on conflict(user_id,material_id) do update set revision=$3,position=$4,updated_at=now()',[u.id,n.id,value.revision,Math.floor(value.position)]);
    });return reply.send({ok:true});
   }
   if(!['GET','HEAD'].includes(method)||!['content','video','cover'].includes(parts[1]))throw new HttpError(404,'Не найдено');
-  if(parts[1]==='cover'){if(!card.coverId)throw new HttpError(404,'Обложка не найдена');return sendFile(reply,headers,card.coverId,id,card.revision,false,true,true);}
+  if(parts[1]==='cover'){if(!card.coverId)throw new HttpError(404,'Обложка не найдена');return await sendFile(reply,headers,card.coverId,id,card.revision,false,true,true);}
   if(card.checking)throw new HttpError(503,'Проверяем запись. Попробуйте через несколько секунд');
-  // Publication is checked again immediately before opening the stream.
-  const latest=await transaction(c=>publicCard(c,id,u),false);if(!latest.published||latest.needsReview||!latest.available)throw new HttpError(404,'Материал недоступен');
-  return sendFile(reply,headers,id,id,card.revision,url.searchParams.has('download'),false,true);
+  // sendFile rechecks publication, review status and revision inside its transaction.
+  return await sendFile(reply,headers,id,id,card.revision,url.searchParams.has('download'),false,true);
  }catch(e){return failure(e,reply);}
 }

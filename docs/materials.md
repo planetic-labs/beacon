@@ -37,15 +37,15 @@ refreshes every 30 seconds, or two seconds while checks run.
 
 Video accepts compatible MP4/H.264/yuv420p with AAC or no audio. Audio accepts
 browser-compatible MP3, M4A/AAC, Ogg, WAV and FLAC codecs. FFprobe uses a fixed
-demuxer and an inherited descriptor. No HLS, transcoding or video copies.
+demuxer and an inherited descriptor. No HLS or transcoding.
 Byte hashes and probes run in a bounded background check outside SQL locks.
 Documents/images do not require a full-file media hash or FFprobe.
 Catalogue reads use database card data and bounded background availability
 inspections instead of opening every remote file within the catalogue request.
-Actual content delivery and direct detail requests still inspect the source;
-cached catalogue availability never authorizes byte delivery.
+Catalogue availability never authorizes byte delivery. Direct reads inspect
+the source, while complete SSHFS video copies follow the policy below.
 
-Main-file fingerprint changes are checked before byte delivery. Changed media
+When a fingerprint change is detected, changed media
 content increments its revision, resets playback progress and requires chapter
 review in Storage. Unchanged media after rename/move preserves progress.
 An in-progress or unsuccessful verification never allows unverified playback.
@@ -81,3 +81,42 @@ Existing manual playlists become virtual playlists, initially disabled until
 explicitly enabled in Storage. Legacy attachment rows are retained as archival
 data but are neither displayed nor delivered. No migration moves or deletes
 source files. The former Materials editor has been replaced by Storage editors.
+
+## Local block cache
+
+Only playback of published SSHFS videos uses the cache. Storage, downloads,
+covers and chat keep their existing read paths. Every request checks login,
+publication, node state, review status and revision against the database.
+The storage must remain configured. A complete copy of the current version
+can serve ranges without opening the original, including after an API restart.
+The first access (including catalogue access) schedules a background source
+check. A successful check is remembered for that version in the API process.
+During a mount outage, requests trigger retries per storage space with backoff
+from 30 seconds to five minutes. Confirmed missing originals are unavailable.
+External filesystem edits can remain undetected until reinspection or restart.
+Folder discovery runs separately and can still access SSHFS.
+
+The player sends POST /api/materials/:id/play with the revision on playback.
+Metadata probes only cache requested blocks. Up to two background readers
+continue after playback stops, each throttled to about 8 MiB/s. When both
+slots are busy, additional streams cache on demand until another play event.
+Concurrent readers share pending 1 MiB blocks. A failed write stops prefetch
+and leaves playback on the original. Partial copies require a working mount.
+
+Pass a stable namespace, file ID, revision, opened source and inclusive range
+to `fileCache.stream` in `modules/files/block-cache.ts`. The stream owns the
+handle. Callers must validate ranges and derive size and fingerprint from the
+same open handle. Omit the optional name for private attachments. The materials
+namespace preserves the old disk keys and metadata filename.
+
+Keep the cache on a private local volume owned by one API process. Set
+`MATERIAL_CACHE_ROOT` explicitly if moving `MEDIA_ROOT` to remote storage.
+Defaults are 20 GiB total block data, 10 GiB per file and 10 GiB free disk.
+Free space is checked before each block write and every 15 seconds while idle.
+Disk pressure triggers cleanup targeting 5 GiB above the reserve. Other
+programs can still exhaust space if no idle copies remain.
+Files above either size limit bypass the cache. Idle copies are evicted in
+least recently used order. Active copies can delay a quota reduction.
+The admin statistics count partial and complete files. Hits, misses and bytes
+served from cached blocks count foreground reads since process start. Those
+bytes estimate avoided traffic and exclude SSHFS metadata and prefetch costs.

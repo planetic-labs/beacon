@@ -1,3 +1,6 @@
+import {MountedStorage} from '../apps/api/src/modules/storage/filesystem';
+import {fileCache} from '../apps/api/src/modules/files/block-cache';
+import {open} from 'node:fs/promises';
 // Run only against a disposable database and synthetic filesystem.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -21,11 +24,14 @@ async function generate(name:string,color:string){await exec('ffmpeg',['-nostdin
 const virtuals:string[]=[];
 try{
  const settings='/api/storage/video-cache';
- const limits={maxFileGiB:3,minFreeGiB:12};
+ assert.equal((await request(viewerCookie,settings+'/stats')).statusCode,403);
+ assert.equal((await request(adminCookie,settings+'/stats')).statusCode,200);
+ const limits={maxTotalGiB:80,maxFileGiB:3,minFreeGiB:12};
  assert.equal((await request('',settings)).statusCode,401);
  assert.equal((await request(viewerCookie,settings)).statusCode,403);
  assert.equal((await request(writerCookie,settings,'PUT',limits)).statusCode,403);
- assert.deepEqual((await request(adminCookie,settings)).json(),{maxFileGiB:10,minFreeGiB:10});
+ assert.deepEqual((await request(adminCookie,settings)).json(),{maxTotalGiB:20,maxFileGiB:10,minFreeGiB:10});
+ assert.equal((await request(adminCookie,settings,'PUT',{...limits,maxTotalGiB:0})).statusCode,400);
  assert.equal((await request(adminCookie,settings,'PUT',{...limits,minFreeGiB:-1})).statusCode,400);
  assert.equal((await request(adminCookie,settings,'PUT',limits)).statusCode,200);
  assert.deepEqual((await request(adminCookie,settings)).json(),limits);
@@ -48,10 +54,37 @@ try{
  let value=await stableCatalog();assert.equal(value.materials.length,5);const discovered=value.materials.find((m:any)=>m.fileName==='05-external.txt');assert.ok(discovered);assert.deepEqual(value.playlists[0].materialIds,[video,audio,document,image,discovered.id]);assert.equal(value.playlists[0].kind,'folder');assert.equal(value.playlists[0].id,folder);assert.ok(!value.materials.some((m:any)=>m.id===hidden));
  for(const[id,kind]of [[video,'video'],[audio,'audio'],[document,'document'],[image,'image']])assert.equal(value.materials.find((m:any)=>m.id===id).kind,kind);
  const shared=(await request(viewerCookie,detail(video))).json();assert.equal(shared.position,2);assert.equal(shared.chapters[0].seconds,2);
- const range=await request(viewerCookie,detail(video)+'/content','GET',undefined,{range:'bytes=0-15'});assert.equal(range.statusCode,206);assert.equal(range.rawPayload.length,16);
+ let opens=0;
+ const openRead=MountedStorage.prototype.openRead;
+ MountedStorage.prototype.openRead=function(key){if(key===video)opens++;return openRead.call(this,key);};
+ const range=await request(viewerCookie,detail(video)+'/content','GET',undefined,{range:'bytes=0-15'})
+  .finally(()=>{MountedStorage.prototype.openRead=openRead;});
+ assert.equal(opens,1,'A range request opens the original only once');
+ assert.equal(range.statusCode,206);assert.equal(range.rawPayload.length,16);
  assert.equal((await request('',detail(video)+'/content')).statusCode,401);assert.equal((await request(viewerCookie,detail(video)+'/attachments/0')).statusCode,404);
  assert.equal((await request(viewerCookie,detail(document)+'/content')).body,'document bytes');assert.match(String((await request(viewerCookie,detail(document)+'/content?download=1')).headers['content-disposition']),/^attachment/);
  assert.equal((await request(viewerCookie,detail(audio)+'/content','HEAD')).statusCode,200);
+ // Simulate a verified copy on local disk with an unavailable SSHFS mount.
+ const original=await open(path.join(root,'folder','01-video.mp4'));
+ const size=Number(fs.size);
+ fileCache.configure({maxFileGiB:3,maxTotalGiB:80,minFreeGiB:1});
+ await fileCache.stream('materials',video,shared.revision,{handle:original,size,fingerprint:fp}).toArray();
+ assert.ok(await fileCache.complete('materials',video,shared.revision,fp,size));
+ const localConfig=process.env.STORAGES_JSON;
+ process.env.STORAGES_JSON=JSON.stringify([{id:'materials-test',name:'Test',path:root,mode:'sshfs'}]);
+ try{
+  const offline=await request(viewerCookie,detail(video)+'/content','GET',undefined,{range:'bytes=0-15'});
+  assert.equal(offline.statusCode,206);assert.deepEqual(offline.rawPayload,range.rawPayload);
+  assert.equal((await request(viewerCookie,detail(video)+'/play','POST',{revision:shared.revision})).statusCode,200);
+  assert.equal((await request(viewerCookie,detail(video)+'/content?download=1')).statusCode,503);
+  assert.equal((await request(viewerCookie,detail(video)+'/content','HEAD')).statusCode,200);
+  await pool.query('update material set needs_review=true where id=$1',[video]);
+  assert.equal((await request(viewerCookie,detail(video)+'/content')).statusCode,404);
+  await pool.query('update material set needs_review=false where id=$1',[video]);
+  await pool.query('update storage_material_folder set enabled=false where folder_id=$1',[folder]);
+  assert.equal((await request(viewerCookie,detail(video)+'/content')).statusCode,404);
+  await pool.query('update storage_material_folder set enabled=true where folder_id=$1',[folder]);
+ }finally{process.env.STORAGES_JSON=localConfig;}
  const input={title:'Edited in Storage',description:'One card per file',coverId:image,chapters:[{seconds:1,title:'New chapter'}]};
  assert.equal((await request(writerCookie,card(video),'PUT',input)).statusCode,200);assert.equal((await request(viewerCookie,detail(video))).json().title,input.title);
  assert.equal((await request(writerCookie,card(video),'PUT',{...input,attachments:[]})).statusCode,400);

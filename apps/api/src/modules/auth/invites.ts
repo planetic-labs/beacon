@@ -27,17 +27,32 @@ export async function canManageInvites(u: Actor, tx?: Tx) {
 }
 
 export async function manageInvites(u: Actor, method: string, parts: string[], data: unknown) {
+  if (method === "GET" && !parts.length) {
+    // actor() checked the session and any delegated profile. Read the current
+    // grant and list in one snapshot without locking the user's row for writing.
+    const [result] = await rows(sql`
+      select
+        (select row_to_json(s) from invite_settings s where s.id=1) as settings,
+        case when u.role='admin' then coalesce((
+          select json_agg(json_build_object('id',g.id,'name',g.name) order by g.name)
+          from membership_group g
+        ),'[]'::json) else '[]'::json end as groups,
+        coalesce((select json_agg(i order by i.created_at desc) from (
+          select * from invite order by created_at desc limit 200
+        ) i),'[]'::json) as invites
+      from "user" u where u.id=${u.id} and not u.banned and (
+        u.role='admin' or exists (
+          select 1 from invite_settings s join group_member m on m.group_id=s.manager_group_id
+          where m.user_id=u.id
+        )
+      )
+    `);
+    if (!result) throw new HttpError(403, "Нет права управлять приглашениями");
+    return result;
+  }
   return db.transaction(async tx => {
     const current = await writable(tx, u);
     if (!await canManageInvites({id:u.id,role:current.role}, tx)) throw new HttpError(403, "Нет права управлять приглашениями");
-    if (method === "GET" && !parts.length) {
-      const [settings] = await rows<Settings>(sql`select * from invite_settings where id=1`, tx);
-      return {
-        settings: settings ?? null,
-        groups: current.role === "admin" ? await rows(sql`select id,name from membership_group order by name`, tx) : [],
-        invites: await rows(sql`select * from invite order by created_at desc limit 200`, tx),
-      };
-    }
     if (method === "PATCH" && parts[0] === "settings" && parts.length === 1) {
       if (current.role !== "admin") throw new HttpError(403, "Нужны права администратора");
       const input = z.object({defaultGroupId: uuid, managerGroupId: uuid.nullable()}).parse(data);

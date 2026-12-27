@@ -239,6 +239,13 @@
       "when": 1798106273436,
       "tag": "0033_video_cache_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798370734915,
+      "tag": "0034_cache_capacity",
+      "breakpoints": true
     }
   ]
 }

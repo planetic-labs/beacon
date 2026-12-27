@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useAdminList } from "./admin-query";
+import { useState } from "react";
 import { Form } from "react-aria-components";
 import { Button } from "./app-button";
 import { api, Field } from "./ui";
@@ -11,24 +12,8 @@ export function SystemProfiles({ users, notify }: {
   users: (Person & { banned?: boolean })[];
   notify: (error: unknown) => void;
 }) {
-  const [profiles, setProfiles] = useState<Profile[]>();
+  const {data: profiles, loadError, load} = useAdminList<Profile[]>(endpoint);
   const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState(false);
-
-  async function load() {
-    setProfiles(await api<Profile[]>(endpoint));
-    setLoadError(false);
-  }
-
-  useEffect(() => {
-    let active = true;
-    void api<Profile[]>(endpoint).then(result => {
-      if (active) setProfiles(result);
-    }).catch(() => {
-      if (active) setLoadError(true);
-    });
-    return () => { active = false; };
-  }, []);
 
   async function change(path: string, method: "POST" | "DELETE", form?: HTMLFormElement, data?: object) {
     setBusy(true);

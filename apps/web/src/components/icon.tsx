@@ -7,6 +7,7 @@ import {
   BellOff,
   Compass,
   FolderOpen,
+  HardDrive,
   Paperclip,
   Bookmark,
   Pin,
@@ -68,6 +69,7 @@ const icons = {
   materials: Library,
   navigator: Compass,
   storage: FolderOpen,
+  cache: HardDrive,
 };
 
 export function Icon({ name }: { name: keyof typeof icons }) {

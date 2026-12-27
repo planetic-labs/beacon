@@ -1,4 +1,6 @@
-import {fileFingerprint,fingerprint} from './fingerprint';
+import {fileCache} from '../files/block-cache';
+import {configuredStorages,providerKey} from '../storage/config';
+import {fileFingerprint,fingerprint} from '../files/fingerprint';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import type {FileHandle} from 'node:fs/promises';
@@ -17,7 +19,9 @@ export async function readyFile(c:PoolClient,id:string,lock=false){
  const n:Node|undefined=lock?await node(c,id):(await c.query('select * from storage_node where id=$1',[id])).rows[0];
  if(!n||n.directory||(await ancestors(c,id)).some(p=>p.deleted_at||p.state!=='ready'))throw new HttpError(404,'Файл недоступен');
  const storage=await storageForSpace(c,n.space_id);let handle:FileHandle;
- try{handle=await storage.openRead(n.id);}catch{throw new HttpError(404,'Файл недоступен');}
+ try{handle=await storage.openRead(n.id);}catch(error){
+  if(storage.mode==='sshfs'&&['EIO','ENOTCONN','ETIMEDOUT','ESTALE','ECONNRESET'].includes((error as NodeJS.ErrnoException).code??''))throw new HttpError(503,'Хранилище недоступно');
+  throw new HttpError(404,'Файл недоступен');}
  try{const s=await handle.stat({bigint:true});if(!s.isFile())throw new HttpError(404,'Файл недоступен');return{n,handle,mode:storage.mode,size:Number(s.size),fingerprint:fileFingerprint(s)};}
  catch(error){await handle.close();throw error;}
 }
@@ -76,22 +80,73 @@ export async function ensureCard(c:PoolClient,n:Node){
  await c.query(`insert into material(id,title,duration,source_hash,fingerprint,created_by) values($1,'',0,'','',$2) on conflict(id) do nothing`,[n.id,n.created_by]);
  return(await c.query('select * from material where id=$1',[n.id])).rows[0];
 }
-type Inspection={available:boolean;checking:boolean;queued:boolean;finished:number};
-const inspections=new Map<string,Inspection>(),inspectionQueue:{id:string;u:User;state:Inspection}[]=[];let inspecting=0;
+export async function cachedVideo(c:PoolClient,n:Node,m:{revision:number;fingerprint:string;needs_review:boolean}){
+ if(m.needs_review||!m.fingerprint||fileKind(n)!=='video'||!await fileCache.complete('materials',n.id,m.revision,m.fingerprint,Number(n.size)))return false;
+ const space=(await c.query('select provider,owner_id from storage_space where id=$1',[n.space_id])).rows[0];
+ return !!space&&configuredStorages().some(s=>s.mode==='sshfs'&&providerKey(s.id)===space.provider&&!!space.owner_id===(s.personal_parent!==undefined));
+}
+type Inspection={available:boolean;checking:boolean;queued:boolean;finished:number;verified?:string};
+type Copy={space:string;version:string};
+const outages=new Map<string,{retry:number;delay:number;probing:boolean}>();
+const inspections=new Map<string,Inspection>(),inspectionQueue:{id:string;u:User;state:Inspection;copy?:Copy}[]=[];
+let inspecting=0;
 function pumpInspections(){
- while(inspecting<2&&inspectionQueue.length){const task=inspectionQueue.shift()!;inspecting++;
-  void transaction(c=>loadMaterial(c,task.id,task.u),false).then(card=>{task.state.available=card.available;task.state.checking=!!card.checking;}).catch(()=>{task.state.available=false;task.state.checking=false;}).finally(()=>{task.state.queued=false;task.state.finished=Date.now();inspecting--;pumpInspections();if(inspections.size>2000)for(const[k,v]of inspections)if(!v.queued&&Date.now()-v.finished>60000)inspections.delete(k);});
+ while(inspecting<2&&inspectionQueue.length){
+  const {id,u,state,copy}=inspectionQueue.shift()!;
+  const outage=copy&&outages.get(copy.space);
+  if(outage&&(outage.probing||Date.now()<outage.retry)){state.queued=false;continue;}
+  if(outage)outage.probing=true;
+  inspecting++;
+  void transaction(c=>loadMaterial(c,id,u,copy?'verify':true),false).then(card=>{
+   if(copy)outages.delete(copy.space);
+   state.available=card.available;
+   state.checking=!!card.checking;
+   state.verified=card.available&&!card.checking?copy?.version:undefined;
+  }).catch(error=>{
+   if(copy&&((error instanceof HttpError&&error.status===503)||['EIO','ENOTCONN','ETIMEDOUT','ESTALE','ECONNRESET'].includes((error as NodeJS.ErrnoException).code??''))){
+    const delay=Math.min(300000,(outage?.delay??15000)*2);
+    outages.set(copy.space,{retry:Date.now()+delay,delay,probing:false});
+    state.verified=undefined;
+   }else{
+    if(outage)outage.probing=false;
+    state.available=false;
+   }
+   state.checking=false;
+  }).finally(()=>{
+   state.queued=false;
+   state.finished=Date.now();
+   inspecting--;
+   pumpInspections();
+   if(inspections.size>2000)for(const[k,v]of inspections)if(!v.queued&&Date.now()-v.finished>60000)inspections.delete(k);
+  });
  }
 }
-function inspectLater(id:string,u:User,known:boolean){
- let state=inspections.get(id);if(!state){state={available:known,checking:true,queued:false,finished:0};inspections.set(id,state);}
- if(!state.queued&&Date.now()-state.finished>(state.checking?2000:30000)){state.queued=true;inspectionQueue.push({id,u,state});pumpInspections();}
+function inspectLater(id:string,u:User,known:boolean,copy?:Copy){
+ let state=inspections.get(id);
+ if(!state){state={available:known,checking:!copy,queued:false,finished:0};inspections.set(id,state);}
+ if(copy&&state.verified===copy.version)return state;
+ if(!copy)state.verified=undefined;
+ const interval=state.checking?2000:copy&&state.available?0:30000;
+ if(copy&&outages.has(copy.space)&&outages.get(copy.space)!.retry>Date.now())return state;
+ if(!state.queued&&Date.now()-state.finished>=interval){
+  state.queued=true;
+  inspectionQueue.push({id,u,state,copy});
+  pumpInspections();
+ }
  return state;
 }
-export async function loadMaterial(c:PoolClient,id:string,u:User,inspect=true):Promise<Material>{
+export async function loadMaterial(c:PoolClient,id:string,u:User,inspect:boolean|'published'|'verify'|'stream'=true):Promise<Material>{
  const n:Node|undefined=(await c.query('select * from storage_node where id=$1',[id])).rows[0];if(!n)throw new HttpError(404,'Файл не найден');
  const m=await ensureCard(c,n),kind=fileKind(n);let available=true,pending=false;
- if(!inspect){const state=inspectLater(id,u,!!m.fingerprint&&!m.needs_review);available=state.available;pending=state.checking||state.queued;}
+ if((!inspect||inspect==='published'||inspect==='stream')&&kind==='video'&&await cachedVideo(c,n,m)){
+  const state=inspectLater(id,u,true,{space:n.space_id,version:m.revision+':'+m.fingerprint});
+  available=state.available;
+  pending=!available&&state.checking;
+ }else if(inspect==='stream'&&m.fingerprint&&!m.needs_review){
+  // sendFile opens and verifies this exact revision immediately before delivery.
+  // Never open the same remote file again just to populate the card.
+  available=true;
+ }else if(!inspect){const state=inspectLater(id,u,!!m.fingerprint&&!m.needs_review);available=state.available;pending=state.checking||state.queued;}
  else try{
   const file=await readyFile(c,id);let owns=false;
   try{if(file.fingerprint!==m.fingerprint){
@@ -101,12 +156,15 @@ export async function loadMaterial(c:PoolClient,id:string,u:User,inspect=true):P
     const changed=!!m.source_hash&&digest!==m.source_hash;
     const review=changed&&['video','audio'].includes(kind)||m.needs_review;
     const updated=await c.query('update material set source_hash=$2,fingerprint=$3,duration=$4,needs_review=$5,revision=revision+$6 where id=$1 and fingerprint=$7 and revision=$8 returning revision',[id,digest,file.fingerprint,duration,review,changed?1:0,m.fingerprint,m.revision]);
-    if(!updated.rowCount)return loadMaterial(c,id,u);
+    if(!updated.rowCount)return loadMaterial(c,id,u,inspect);
     if(changed)await c.query('delete from material_progress where material_id=$1',[id]);
     m.source_hash=digest;m.fingerprint=file.fingerprint;m.duration=duration;m.needs_review=review;m.revision=updated.rows[0].revision;
    }
   }}finally{if(!owns)await file.handle.close();}
- }catch(e){if(e instanceof HttpError&&[404,503].includes(e.status))available=false;else throw e;}
+ }catch(e){if(e instanceof HttpError&&[404,503].includes(e.status)){
+  if(e.status===503&&inspect==='verify')throw e;
+  available=false;
+ }else throw e;}
  const chapters=(await c.query('select seconds,title from material_chapter where material_id=$1 order by seconds,ordinal',[id])).rows;
  const progress=(await c.query('select position from material_progress where material_id=$1 and user_id=$2 and revision=$3',[id,u.id,m.revision])).rows[0];
  return{id,fileName:n.name,kind,mime:fileMime(n),size:Number(n.size),title:m.title||n.name,description:m.description,coverId:m.cover_id,duration:m.duration,published:await folderPublished(c,n),needsReview:m.needs_review,available,checking:pending,revision:m.revision,position:progress?.position??0,updatedAt:m.updated_at.toISOString(),chapters};
